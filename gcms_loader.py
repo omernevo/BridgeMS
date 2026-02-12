@@ -65,19 +65,27 @@ class GCMSLoader:
         # Often variables are: 'mass_values', 'intensity_values', 'scan_index'
         # 'scan_index' variable often points to the start index in the mass/intensity arrays
         
-        mass_values = self.dataset.variables['mass_values'][:]
-        intensity_values = self.dataset.variables['intensity_values'][:]
-        scan_index_var = self.dataset.variables['scan_index'][:]
+        # Optimization: Do NOT read the entire array every time
+        # Access the NetCDF variable directly with slicing
         
-        start_idx = scan_index_var[scan_index]
+        # We need scan_index_var to be cached
+        if not hasattr(self, '_scan_indices_cache'):
+             self._scan_indices_cache = self.dataset.variables['scan_index'][:]
+             
+        start_idx = self._scan_indices_cache[scan_index]
         
         # Determine end index
         if scan_index == self.n_scans - 1:
-            end_idx = len(mass_values)
+            end_idx = self.dataset.variables['mass_values'].shape[0]
         else:
-            end_idx = scan_index_var[scan_index + 1]
+            end_idx = self._scan_indices_cache[scan_index + 1]
             
-        return mass_values[start_idx:end_idx], intensity_values[start_idx:end_idx]
+        # Read only the slice from disk/file
+        # This is much faster for large files
+        mass_values = self.dataset.variables['mass_values'][start_idx:end_idx]
+        intensity_values = self.dataset.variables['intensity_values'][start_idx:end_idx]
+            
+        return mass_values, intensity_values
 
     def close(self):
         if self.dataset:

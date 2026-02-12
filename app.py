@@ -5,9 +5,25 @@ import tempfile
 import os
 import uuid 
 from gcms_loader import GCMSLoader
+from ri_analyzer import AlkaneStandardAnalyzer
 
 # Page configuration
 st.set_page_config(page_title="GC-MS Viewer", layout="wide")
+
+# Reduce vertical whitespace
+st.markdown("""
+    <style>
+        .block-container {
+            padding-top: 1rem;
+            padding-bottom: 0rem;
+            padding-left: 5rem;
+            padding-right: 5rem;
+        }
+        h1 {
+            padding-top: 0rem;
+        }
+    </style>
+""", unsafe_allow_html=True)
 
 st.title("GC-MS Data Analysis")
 
@@ -24,6 +40,10 @@ if 'selected_scan_idx' not in st.session_state:
     st.session_state['selected_scan_idx'] = 0
 if 'zoom_uid' not in st.session_state:
     st.session_state['zoom_uid'] = str(uuid.uuid4())
+if 'ri_markers' not in st.session_state:
+    st.session_state['ri_markers'] = {} 
+if 'std_loader' not in st.session_state:
+    st.session_state['std_loader'] = None
 
 def find_major_peaks(mz, intensity, threshold=1.0, distance=10.0):
     """
@@ -97,6 +117,30 @@ with st.sidebar:
     
     uploaded_file_compare = st.file_uploader("Compare File (Optional)", type=["cdf", "CDF"], key="compare_uploader")
 
+    st.divider()
+    
+    uploaded_std = st.file_uploader("Standard Sample (Alkane)", type=["cdf", "CDF"], key="std_uploader")
+
+    # Load Standard File
+    if uploaded_std is not None:
+        if 'std_filename' not in st.session_state or st.session_state['std_filename'] != uploaded_std.name:
+            std_loader = load_cdf_file(uploaded_std)
+            if std_loader:
+                st.session_state['std_loader'] = std_loader
+                st.session_state['std_filename'] = uploaded_std.name
+                
+                # Analyze!
+                with st.spinner("Analyzing Alkane Standard..."):
+                    analyzer = AlkaneStandardAnalyzer("MassSpec libraries/alkanes.MSP")
+                    markers = analyzer.identify_alkanes(std_loader)
+                    st.session_state['ri_markers'] = markers
+                    if markers:
+                        st.success(f"Identified {len(markers)} standards: {', '.join(markers.keys())}")
+                    else:
+                        st.warning("No alkane standards identified.")
+
+
+                        
     # Load Primary File
     if uploaded_file is not None:
         if st.session_state['file_name'] != uploaded_file.name:
@@ -177,6 +221,27 @@ if st.session_state['loader']:
             uid="compare_tic"
         ))
     
+
+    # RI Markers
+    if st.session_state['ri_markers']:
+        for name, rt_val in st.session_state['ri_markers'].items():
+            # Dashed line
+            fig_tic.add_vline(
+                x=rt_val, 
+                line_width=1, 
+                line_dash="dash", 
+                line_color="gold"
+            )
+            # Label
+            fig_tic.add_annotation(
+                x=rt_val,
+                y=1.05,
+                yref="paper",
+                text=name,
+                showarrow=False,
+                font=dict(size=10, color="goldenrod")
+            )
+    
     # Highlight selected time on TIC
     selected_scan = st.session_state['selected_scan_idx']
     selected_rt = rt[selected_scan] 
@@ -195,7 +260,7 @@ if st.session_state['loader']:
         ),
         yaxis=dict(title="Total Intensity (Avg)", uirevision=True),
         margin=dict(l=0, r=0, t=30, b=0),
-        height=300,
+        height=250,
         hovermode="x", 
         clickmode='event', 
         dragmode='zoom',
@@ -225,20 +290,24 @@ if st.session_state['loader']:
              st.session_state['selected_scan_idx'] = int(idx)
              st.rerun()
 
-    # Manual Slider (Primary)
-    manual_idx = st.slider(
-        "Select Scan Index (Primary)", 
-        0, 
-        len(rt)-1, 
-        key="slider_scan_idx", 
-        value=st.session_state['selected_scan_idx']
-    )
     
+    # Compact Slider Layout
+    col1, col2 = st.columns([2, 1])
+    with col1:
+        manual_idx = st.slider(
+            "Select Scan Index (Primary)", 
+            0, 
+            len(rt)-1, 
+            key="slider_scan_idx", 
+            value=st.session_state['selected_scan_idx'],
+            label_visibility="collapsed"
+        )
+    with col2:
+        st.caption(f"Scan: {st.session_state['selected_scan_idx']} | RT: {rt[st.session_state['selected_scan_idx']]:.2f} min | Zoom: {st.session_state['zoom_uid'][:6]}")
+
     if manual_idx != st.session_state['selected_scan_idx']:
         st.session_state['selected_scan_idx'] = manual_idx
         st.rerun()
-        
-    st.caption(f"Selected Scan: {st.session_state['selected_scan_idx']} (RT: {rt[st.session_state['selected_scan_idx']]:.2f} min) [Zoom ID: {st.session_state['zoom_uid'][:8]}]")
     
     # --- Lower Section: Mass Spectrum ---
     current_scan_idx = st.session_state['selected_scan_idx']
@@ -310,7 +379,7 @@ if st.session_state['loader']:
         yaxis_title="Relative Intensity (%)",
         yaxis_range=[0, 120], 
         margin=dict(l=0, r=0, t=30, b=0),
-        height=300,
+        height=250,
         bargap=0,
         barmode='overlay', # Overlay bars
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)

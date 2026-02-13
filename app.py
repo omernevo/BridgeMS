@@ -5,7 +5,7 @@ import tempfile
 import os
 import uuid 
 from gcms_loader import GCMSLoader
-from ri_analyzer import AlkaneStandardAnalyzer
+from ri_analyzer import AlkaneStandardAnalyzer, calculate_retention_index
 
 # Page configuration
 st.set_page_config(page_title="GC-MS Viewer", layout="wide")
@@ -291,6 +291,12 @@ if st.session_state['loader']:
              st.rerun()
 
     
+    # Calculate RI for current scan
+    current_rt_val = rt[st.session_state['selected_scan_idx']]
+    ri_val = None
+    if st.session_state['ri_markers']:
+         ri_val = calculate_retention_index(current_rt_val, st.session_state['ri_markers'])
+
     # Compact Slider Layout
     col1, col2 = st.columns([2, 1])
     with col1:
@@ -303,7 +309,8 @@ if st.session_state['loader']:
             label_visibility="collapsed"
         )
     with col2:
-        st.caption(f"Scan: {st.session_state['selected_scan_idx']} | RT: {rt[st.session_state['selected_scan_idx']]:.2f} min | Zoom: {st.session_state['zoom_uid'][:6]}")
+        ri_text = f" | RI: {ri_val:.0f}" if ri_val is not None else ""
+        st.caption(f"Scan: {st.session_state['selected_scan_idx']} | RT: {current_rt_val:.2f} min{ri_text}")
 
     if manual_idx != st.session_state['selected_scan_idx']:
         st.session_state['selected_scan_idx'] = manual_idx
@@ -313,7 +320,11 @@ if st.session_state['loader']:
     current_scan_idx = st.session_state['selected_scan_idx']
     current_rt = rt[current_scan_idx]
     
-    st.subheader(f"Mass Spectrum at {current_rt:.2f} min")
+    header_text = f"Mass Spectrum at {current_rt:.2f} min"
+    if ri_val is not None:
+        header_text += f"; RI = {ri_val:.0f}"
+        
+    st.subheader(header_text)
     
     fig_ms = go.Figure()
 

@@ -1,5 +1,6 @@
 import numpy as np
 from scipy.signal import find_peaks
+from scipy.optimize import curve_fit
 
 class AlkaneStandardAnalyzer:
     def __init__(self, msp_filepath):
@@ -265,3 +266,141 @@ class AlkaneStandardAnalyzer:
         best_path = max(final_paths, key=path_score)
         
         return {item['name']: item['rt'] for item in best_path}
+
+def _fit_rt_curve(known_alkanes):
+    """
+    Fits a curve to the known alkanes (Carbon Num vs RT).
+    Returns a function that predicts RT given Carbon Num.
+    """
+    if not known_alkanes or len(known_alkanes) < 2:
+        return None
+
+    # Unpack
+    c_nums = np.array([x[0] for x in known_alkanes])
+    rts = np.array([x[1] for x in known_alkanes])
+    
+    # Model: RT = a * NC^2 + b * NC + c (Polynomial degree 2)
+    try:
+        if len(known_alkanes) >= 3:
+             z = np.polyfit(c_nums, rts, 2)
+             p = np.poly1d(z)
+             return p
+        else:
+             z = np.polyfit(c_nums, rts, 1) # Linear fallback
+             p = np.poly1d(z)
+             return p
+    except Exception as e:
+        print(f"Error fitting curve: {e}")
+        return None
+
+def calculate_retention_index(current_rt, ri_markers):
+    """
+    Calculates RI for a given RT using standard markers.
+    ri_markers: dict { "C8": 4.5, "C9": 5.2 ... } of identified alkanes.
+    current_rt: float, retention time in minutes.
+    
+    Returns: float (RI) or None
+    """
+    if not ri_markers:
+        return None
+        
+    # parse and sort
+    parsed = []
+    for k, t in ri_markers.items():
+        try:
+            nc = int(k[1:])
+            parsed.append((nc, t))
+        except:
+            pass
+            
+    parsed.sort(key=lambda x: x[0])
+    
+    if not parsed:
+        return None
+
+    # Find bounding alkanes
+    prev_alkane = None
+    next_alkane = None
+    
+    # Exact match?
+    for nc, rt in parsed:
+        if abs(rt - current_rt) < 0.001:
+            return nc * 1000
+    
+    # Interpolation case
+    for i in range(len(parsed) - 1):
+        if parsed[i][1] <= current_rt <= parsed[i+1][1]:
+            prev_alkane = parsed[i] # (nc, rt)
+            next_alkane = parsed[i+1] # (nc, rt)
+            break
+            
+    # Extrapolation or failed interpolation
+    if not (prev_alkane and next_alkane):
+        predictor = _fit_rt_curve(parsed)
+        if not predictor:
+            return None
+            
+        # Case: Below first alkane
+        if current_rt < parsed[0][1]:
+            c_first = parsed[0][0]
+            curr_c = c_first
+            
+            # Walk backwards until we find a virtual alkane with RT < current_rt
+            while True:
+                curr_c -= 1
+                pred_rt = predictor(curr_c)
+                
+                # Safety break for unreasonable searches
+                if curr_c < 1: 
+                    return None
+                    
+                if pred_rt < current_rt:
+                    prev_alkane = (curr_c, pred_rt)
+                    
+                    # Next bound logic
+                    next_c = curr_c + 1
+                    if next_c == c_first:
+                         next_alkane = parsed[0]
+                    else:
+                         next_alkane = (next_c, predictor(next_c))
+                    break
+        
+        # Case: Above last alkane
+        elif current_rt > parsed[-1][1]:
+            c_last = parsed[-1][0]
+            curr_c = c_last
+            
+            # Walk forward
+            while True:
+                curr_c += 1
+                pred_rt = predictor(curr_c)
+                
+                if curr_c > 100: # Safety
+                    return None
+                    
+                if pred_rt > current_rt:
+                    next_alkane = (curr_c, pred_rt)
+                    
+                    prev_c = curr_c - 1
+                    if prev_c == c_last:
+                        prev_alkane = parsed[-1]
+                    else:
+                        prev_alkane = (prev_c, predictor(prev_c))
+                    break
+
+    if prev_alkane and next_alkane:
+        rt_scan = current_rt
+        rt_prev = prev_alkane[1]
+        rt_next = next_alkane[1]
+        nc_prev = prev_alkane[0]
+        
+        try:
+           # Formula: ((RT(scan) - RT(prev))/(RT(next) - RT(prev)) + NC)*1000
+           fraction = (rt_scan - rt_prev) / (rt_next - rt_prev)
+           ri = (fraction + nc_prev) * 1000
+           return ri
+        except ZeroDivisionError:
+           return None
+
+    return None
+

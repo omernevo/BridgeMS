@@ -10,6 +10,14 @@ class GCMSLoader:
         self.tic = None
         self.retention_times = None
         self.n_scans = 0
+        
+        # Compressed Data
+        self.is_compressed = False
+        self.compressed_matrix = None # (n_bins, n_mz)
+        self.mz_axis = None # m/z values corresponding to columns
+        self.original_n_scans = 0
+        self.original_retention_times = None
+        self.original_tic = None
 
     def load(self):
         """Loads the CDF file and extracts basic metadata."""
@@ -21,7 +29,15 @@ class GCMSLoader:
             # Extract common variables in AndI/NetCDF GC-MS files
             # Note: Variable names might vary, common ones are 'scan_acquisition_time', 'total_intensity'
             self._extract_tic_data()
+            self._extract_tic_data()
+            self._extract_tic_data()
             self.n_scans = len(self.retention_times)
+            self.original_n_scans = self.n_scans
+            
+            # Store original full data references for restoration/re-processing
+            self.original_retention_times = self.retention_times
+            self.original_tic = self.tic
+            
             print(f"Loaded {self.file_path} successfully. Scans: {self.n_scans}")
         except Exception as e:
             print(f"Error loading file: {e}")
@@ -49,6 +65,179 @@ class GCMSLoader:
             # This would be more complex as data is often stored in sparse arrays
             pass
             
+    def compress(self, target_scans, min_rt=None, max_rt=None):
+        """
+        Compresses and filters the chromatogram.
+        - target_scans: Roughly, the desired number of scans after compression.
+        - min_rt: Minimum retention time (in seconds) to keep.
+        - max_rt: Maximum retention time (in seconds) to keep.
+        """
+        if self.original_n_scans == 0:
+            return
+
+        # Always start from original data references
+        # Calculate scan range based on RT cutoffs
+        start_scan = 0
+        end_scan = self.original_n_scans
+        
+        if min_rt is not None:
+             # Find first scan >= min_rt
+             # Assuming sorted RT
+             idx = np.searchsorted(self.original_retention_times, min_rt, side='left')
+             start_scan = max(start_scan, idx)
+             
+        if max_rt is not None:
+             # Find first scan > max_rt (so we exclude it)
+             idx = np.searchsorted(self.original_retention_times, max_rt, side='right')
+             end_scan = min(end_scan, idx)
+             
+        if start_scan >= end_scan:
+             print("Warning: Cutoff range resulted in empty selection.")
+             # Reset to empty or handle gracefully? 
+             # Let's just return empty results
+             self.n_scans = 0
+             self.retention_times = np.array([])
+             self.tic = np.array([])
+             self.is_compressed = True
+             self.compressed_matrix = None
+             return
+
+        effective_n_scans = end_scan - start_scan
+        print(f"Processing range: Scans {start_scan}-{end_scan} ({effective_n_scans} scans)")
+
+        # Calculate bin size based on EFFECTIVE scans
+        # We want roughly 'target_scans' bins for the VISIBLE portion
+        # Or should target_scans apply to the WHOLE file? Usually "resolution" is relative to view.
+        # But if user says "15000", they usually mean "I want 15000 points on screen".
+        
+        if target_scans >= effective_n_scans:
+            # No compression needed for this subset, just slicing.
+            # But we must populate 'compressed_matrix' structure or fallback to non-compressed behavior?
+            # Our get_spectrum checks is_compressed.
+            # Let's just treat bin_size=1
+            bin_size = 1
+        else:
+            bin_size = int(np.ceil(effective_n_scans / target_scans))
+            
+        if bin_size < 1: bin_size = 1
+            
+        print(f"Compressing subset: Subset {effective_n_scans}, Target {target_scans}, Bin Size {bin_size}")
+
+        n_bins = int(np.ceil(effective_n_scans / bin_size))
+        
+        # Prepare storage for compressed data
+        
+        # Optimization: Read ENTIRE arrays into memory once? 
+        # Or read just the subset?
+        # Subset might still be large.
+        # Let's assume we read the subset of mass/intensity values corresponding to start_scan/end_scan
+        
+        scan_indices = self.dataset.variables['scan_index'][:]
+        total_points_in_file = self.dataset.variables['mass_values'].shape[0] # To know max index
+        
+        p_start_file = scan_indices[start_scan]
+        if end_scan < len(scan_indices):
+             p_end_file = scan_indices[end_scan]
+        else:
+             p_end_file = total_points_in_file
+             
+        print(f"Reading subset data {p_start_file}-{p_end_file}...")
+        
+        # Check if range is valid
+        if p_end_file <= p_start_file:
+             # Empty
+             self.n_scans = 0
+             return
+
+        all_masses = self.dataset.variables['mass_values'][p_start_file:p_end_file]
+        all_intensities = self.dataset.variables['intensity_values'][p_start_file:p_end_file]
+        
+        # Determine local m/z range for this subset
+        if len(all_masses) > 0:
+            global_min = int(np.floor(np.min(all_masses)))
+            global_max = int(np.ceil(np.max(all_masses)))
+        else:
+             global_min, global_max = 0, 1000
+             
+        self.mz_axis = np.arange(global_min, global_max + 1)
+        n_mz = len(self.mz_axis)
+        
+        new_matrix = np.zeros((n_bins, n_mz), dtype=np.float32)
+        new_rt = np.zeros(n_bins, dtype=np.float32)
+        new_tic = np.zeros(n_bins, dtype=np.float32)
+        
+        # Since we sliced the huge arrays, our 'scan_indices' need to be adjusted relative to p_start_file!
+        # The 'scan_indices' array contains absolute file positions.
+        # We need to process 'effective_n_scans'. 
+        
+        # Scan 'i' in the subset (0 to effective_n_scans-1) corresponds to 'start_scan + i' in file.
+        # Its data starts at 'scan_indices[start_scan + i]'.
+        # Since 'all_masses' starts at 'scan_indices[start_scan]', the RELATIVE offset is:
+        # relative_start = scan_indices[start_scan + i] - scan_indices[start_scan]
+        
+        subset_scan_indices = scan_indices[start_scan : end_scan + 1] # +1 to get the end boundary for the last scan
+        # Handle case where end_scan is last scan
+        if len(subset_scan_indices) < effective_n_scans + 1:
+             # We need to append the total_points equivalent
+             subset_scan_indices = np.append(subset_scan_indices, total_points_in_file)
+             
+        # Offset to 0
+        base_offset = subset_scan_indices[0]
+        subset_scan_indices = subset_scan_indices - base_offset
+
+        # Iterate through bins
+        for b_idx in range(n_bins):
+            # Range relative to the SUBSET
+            rel_start_scan = b_idx * bin_size
+            rel_end_scan = min((b_idx + 1) * bin_size, effective_n_scans)
+            
+            # Aggregate RT: Average
+            # Map back to original RTs
+            abs_start_scan = start_scan + rel_start_scan
+            abs_end_scan = start_scan + rel_end_scan
+            
+            rts = self.original_retention_times[abs_start_scan:abs_end_scan]     
+            new_rt[b_idx] = np.mean(rts) if len(rts) > 0 else 0
+            
+            # Aggregate Spectra: Sum
+            # Using subset arrays and subset indices
+            p_start = subset_scan_indices[rel_start_scan]
+            # specific logic for last scan in bin
+            if rel_end_scan < len(subset_scan_indices):
+                 p_end = subset_scan_indices[rel_end_scan]
+            else:
+                 p_end = len(all_masses) # Should match
+            
+            if p_end > p_start:
+                 mz_block = all_masses[p_start:p_end]
+                 int_block = all_intensities[p_start:p_end]
+                 
+                 # Binning
+                 # We simply sum intensities for matching rounded m/z
+                 # Fast way: bincount
+                 # Offset mz to 0-based index
+                 mz_indices = np.round(mz_block).astype(int) - global_min
+                 
+                 # Filter valid indices just in case
+                 mask = (mz_indices >= 0) & (mz_indices < n_mz)
+                 if np.any(mask):
+                     mz_indices = mz_indices[mask]
+                     int_block = int_block[mask]
+                     
+                     sums = np.bincount(mz_indices, weights=int_block, minlength=n_mz)
+                     new_matrix[b_idx, :] = sums
+            
+            # Calculate new TIC for this bin (sum of the binned spectrum)
+            new_tic[b_idx] = np.sum(new_matrix[b_idx, :])
+
+        # Store results
+        self.retention_times = new_rt
+        self.tic = new_tic
+        self.compressed_matrix = new_matrix
+        self.n_scans = n_bins
+        self.is_compressed = True
+        print(f"Compressed to {self.n_scans} bins.")
+            
     def get_tic(self):
         """Returns retention_times, tic."""
         return self.retention_times, self.tic
@@ -59,7 +248,20 @@ class GCMSLoader:
         Returns: m/z array, intensity array
         """
         if scan_index < 0 or scan_index >= self.n_scans:
-            raise IndexError("Scan index out of range")
+            print(f"IndexError: scan_index {scan_index} out of range (0-{self.n_scans})")
+            return np.array([]), np.array([])
+            
+        if self.is_compressed:
+             # Return from memory
+             if self.compressed_matrix is None:
+                 return np.array([]), np.array([])
+                 
+             intensities = self.compressed_matrix[scan_index, :]
+             # Filter zeros to sparsify output
+             mask = intensities > 0
+             return self.mz_axis[mask], intensities[mask]
+        
+        # ... Original logic below ...
             
         # Handling the specific storage of NetCDF for mass specs
         # Often variables are: 'mass_values', 'intensity_values', 'scan_index'

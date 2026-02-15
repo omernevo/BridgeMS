@@ -22,6 +22,13 @@ st.markdown("""
         h1 {
             padding-top: 0rem;
         }
+        /* Custom CSS for Refresh Button */
+        div.stButton > button:first-child {
+            font-weight: bold;
+            width: 100%;
+            border-radius: 5px;
+            border: 2px solid #ccc;
+        }
     </style>
 """, unsafe_allow_html=True)
 
@@ -44,6 +51,20 @@ if 'ri_markers' not in st.session_state:
     st.session_state['ri_markers'] = {} 
 if 'std_loader' not in st.session_state:
     st.session_state['std_loader'] = None
+
+# Pre-processing defaults
+if 'pp_compression' not in st.session_state:
+    st.session_state['pp_compression'] = 15000
+if 'pp_cutoff_start' not in st.session_state:
+    st.session_state['pp_cutoff_start'] = 0.0
+if 'pp_cutoff_end' not in st.session_state:
+    st.session_state['pp_cutoff_end'] = 60.0  # Default fallback
+if 'pp_noise_window' not in st.session_state:
+    st.session_state['pp_noise_window'] = 5
+if 'pp_bleed_peak_size' not in st.session_state:
+    st.session_state['pp_bleed_peak_size'] = 30
+if 'pp_spectral_cleaning' not in st.session_state:
+    st.session_state['pp_spectral_cleaning'] = 0.1
 
 def find_major_peaks(mz, intensity, threshold=1.0, distance=10.0):
     """
@@ -150,6 +171,27 @@ with st.sidebar:
                 st.session_state['file_name'] = uploaded_file.name
                 st.session_state['selected_scan_idx'] = 0 
                 st.session_state['zoom_uid'] = str(uuid.uuid4()) # Reset zoom on new file 
+                
+                # Update cutoff end to max RT
+                try:
+                    rt, _ = loader.get_tic()
+                    # Reset cutoffs to full range by default
+                    min_rt = np.min(rt) / 60.0 # Convert to minutes
+                    max_rt = np.max(rt) / 60.0 # Convert to minutes
+                    
+                    st.session_state['pp_cutoff_start'] = float(min_rt)
+                    st.session_state['pp_cutoff_end'] = float(max_rt)
+                except Exception as e:
+                    st.error(f"Error calculating max RT: {e}") 
+                    
+                # Apply Compression & Cutoffs
+                if st.session_state['pp_compression'] > 0:
+                     with st.spinner("Processing (Compression + Cutoffs)..."):
+                        loader.compress(
+                             st.session_state['pp_compression'],
+                             min_rt=st.session_state['pp_cutoff_start'] * 60.0,
+                             max_rt=st.session_state['pp_cutoff_end'] * 60.0
+                         )
 
     # Load Compare File
     if uploaded_file_compare is not None:
@@ -158,6 +200,15 @@ with st.sidebar:
             if loader_compare:
                 st.session_state['loader_compare'] = loader_compare
                 st.session_state['file_name_compare'] = uploaded_file_compare.name
+                
+                # Apply Compression to Compare File too
+                # Use same target and cutoffs
+                if st.session_state['pp_compression'] > 0:
+                     loader_compare.compress(
+                         st.session_state['pp_compression'],
+                         min_rt=st.session_state['pp_cutoff_start'] * 60.0,
+                         max_rt=st.session_state['pp_cutoff_end'] * 60.0
+                     )
     else:
         # Clear comparison if removed
         if st.session_state['loader_compare'] is not None:
@@ -165,23 +216,119 @@ with st.sidebar:
             st.session_state['file_name_compare'] = None
 
 # Main Layout
-if st.session_state['loader']:
-    loader = st.session_state['loader']
-    loader_compare = st.session_state['loader_compare']
+col_main, col_analysis = st.columns([8, 2])
+
+with col_analysis:
+    # Pipeline Header with Refresh Button
+    # Use Equal columns to give button plenty of space
+    c_pipe, c_refresh = st.columns([2, 3])
+    with c_pipe:
+        st.markdown("### Pipeline")
+    with c_refresh:
+        # Use use_container_width=True to make it wider (fill column)
+        if st.button("Refresh", key="refresh_pipeline", use_container_width=True):
+            # Re-apply pipeline settings (Compression)
+            if st.session_state['loader'] and st.session_state['pp_compression'] > 0:
+                with st.spinner("Refreshing..."):
+                    st.session_state['loader'].compress(
+                        st.session_state['pp_compression'],
+                        min_rt=st.session_state['pp_cutoff_start'] * 60.0,
+                        max_rt=st.session_state['pp_cutoff_end'] * 60.0
+                    )
+            
+            if st.session_state['loader_compare'] and st.session_state['pp_compression'] > 0:
+                 st.session_state['loader_compare'].compress(
+                     st.session_state['pp_compression'],
+                     min_rt=st.session_state['pp_cutoff_start'] * 60.0,
+                     max_rt=st.session_state['pp_cutoff_end'] * 60.0
+                 )
+                 
+            st.rerun()
     
-    # Create main layout columns
-    col_main, col_analysis = st.columns([8, 2])
-    
-    with col_main:
+    with st.expander("Pre-processing"):
+        st.session_state['pp_compression'] = st.number_input(
+            "Compression (target N scans)", 
+            min_value=1, 
+            value=st.session_state['pp_compression'],
+            step=1
+        )
+        
+        c1, c2 = st.columns(2)
+        with c1:
+            st.session_state['pp_cutoff_start'] = st.number_input(
+                "Cutoff start (min)", 
+                min_value=0.0, 
+                value=st.session_state['pp_cutoff_start'],
+                step=0.1
+            )
+        with c2:
+            st.session_state['pp_cutoff_end'] = st.number_input(
+                "Cutoff end (min)", 
+                min_value=0.0, 
+                value=st.session_state['pp_cutoff_end'],
+                step=0.1
+            )
+            
+        st.session_state['pp_noise_window'] = st.number_input(
+            "Electric noise reduction (window size in scans)", 
+            min_value=1, 
+            value=st.session_state['pp_noise_window'],
+            step=1
+        )
+        
+        st.session_state['pp_bleed_peak_size'] = st.number_input(
+            "Column bleed (peak size in scans)", 
+            min_value=1, 
+            value=st.session_state['pp_bleed_peak_size'],
+            step=1
+        )
+        
+        st.session_state['pp_spectral_cleaning'] = st.number_input(
+            "Spectral cleaning cutoff", 
+            min_value=0.0, 
+            value=st.session_state['pp_spectral_cleaning'],
+            step=0.1,
+            format="%.2f"
+        )
+        
+    with st.expander("Identification"):
+        st.write("Placeholder")
+        
+    with st.expander("Deconvolution"):
+        st.write("Placeholder")
+
+    with st.expander("Alignment"):
+        st.write("Placeholder")
+
+    with st.expander("Quantification"):
+        st.write("Placeholder")
+
+    with st.expander("Batch analysis"):
+        st.write("Placeholder")
+
+with col_main:
+    if st.session_state['loader']:
+        loader = st.session_state['loader']
+        loader_compare = st.session_state['loader_compare']
+        
         # Extract TIC (Primary)
         rt, tic = loader.get_tic()
         rt = rt / 60.0 # Convert to minutes
         
-        # Optimize: Downsample TIC for display (Factor of 5)
-        DOWNSAMPLE_FACTOR = 5
-        limit = (len(rt) // DOWNSAMPLE_FACTOR) * DOWNSAMPLE_FACTOR
-        rt_display = rt[:limit].reshape(-1, DOWNSAMPLE_FACTOR).mean(axis=1)
-        tic_display = tic[:limit].reshape(-1, DOWNSAMPLE_FACTOR).mean(axis=1)
+        # Display directly (Loader now handles compression)
+        if len(rt) == 0:
+            st.warning("No data available. Adjust cutoffs or reload file.")
+            # Stop further processing to avoid errors
+            st.stop()
+            
+        rt_display = rt
+        tic_display = tic
+        
+        # Ensure selected_scan_idx is within bounds
+        if st.session_state['selected_scan_idx'] >= len(rt):
+             st.session_state['selected_scan_idx'] = len(rt) - 1
+        if st.session_state['selected_scan_idx'] < 0:
+             st.session_state['selected_scan_idx'] = 0
         
         # --- Upper Section: TIC ---
         title_text = f"TIC - {st.session_state['file_name']}"
@@ -196,7 +343,8 @@ if st.session_state['loader']:
         fig_tic = go.Figure()
         
         # Primary Trace
-        fig_tic.add_trace(go.Scatter(
+        # Use Scattergl for better performance with large datasets (e.g. 15k points)
+        fig_tic.add_trace(go.Scattergl(
             x=rt_display, 
             y=tic_display, 
             mode='lines+markers', 
@@ -211,11 +359,12 @@ if st.session_state['loader']:
         if loader_compare:
             rt_c, tic_c = loader_compare.get_tic()
             rt_c = rt_c / 60.0
-            limit_c = (len(rt_c) // DOWNSAMPLE_FACTOR) * DOWNSAMPLE_FACTOR
-            rt_c_display = rt_c[:limit_c].reshape(-1, DOWNSAMPLE_FACTOR).mean(axis=1)
-            tic_c_display = tic_c[:limit_c].reshape(-1, DOWNSAMPLE_FACTOR).mean(axis=1)
             
-            fig_tic.add_trace(go.Scatter(
+            # Display directly
+            rt_c_display = rt_c
+            tic_c_display = tic_c
+            
+            fig_tic.add_trace(go.Scattergl(
                 x=rt_c_display, 
                 y=tic_c_display, 
                 mode='lines', # No markers needed for secondary unless we want to click on it too
@@ -401,26 +550,7 @@ if st.session_state['loader']:
         )
         st.plotly_chart(fig_ms, use_container_width=True)
 
-    with col_analysis:
-        st.markdown("### Pipeline")
-        
-        with st.expander("Pre-processing"):
-            st.write("Placeholder")
-            
-        with st.expander("Identification"):
-            st.write("Placeholder")
-            
-        with st.expander("Deconvolution"):
-            st.write("Placeholder")
+    else:
+        st.info("Please upload a CDF file to begin.")
 
-        with st.expander("Alignment"):
-            st.write("Placeholder")
 
-        with st.expander("Quantification"):
-            st.write("Placeholder")
-
-        with st.expander("Batch analysis"):
-            st.write("Placeholder")
-
-else:
-    st.info("Please upload a CDF file to begin.")

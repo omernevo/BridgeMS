@@ -10,29 +10,225 @@ from ri_analyzer import AlkaneStandardAnalyzer, calculate_retention_index
 # Page configuration
 st.set_page_config(page_title="GC-MS Viewer", layout="wide")
 
-# Reduce vertical whitespace
-st.markdown("""
+
+# --- THEME DEFINITIONS ---
+THEMES = {
+    "Nordic Night": {
+        "bg_color": "#2E3440",
+        "secondary_bg_color": "#3B4252",
+        "text_color": "#ECEFF4",
+        "accent_color": "#88C0D0",
+        "grid_color": "#4C566A",
+        "plot_bg": "#2E3440",
+        "paper_bg": "#2E3440",
+        "primary_line": "#88C0D0",
+        "secondary_line": "#BF616A",
+        "marker_line": "#E5E9F0"
+    },
+    "Clinical Clean": {
+        "bg_color": "#FFFFFF",
+        "secondary_bg_color": "#F0F2F6",
+        "text_color": "#31333F",
+        "accent_color": "#00BCD4", # Teal
+        "grid_color": "#E0E0E0",
+        "plot_bg": "#FFFFFF",
+        "paper_bg": "#FFFFFF",
+        "primary_line": "#0097A7",
+        "secondary_line": "#FF5722",
+        "marker_line": "#333333"
+    },
+    "Obsidian Pro": {
+        "bg_color": "#0E1117",
+        "secondary_bg_color": "#161B22",
+        "text_color": "#C9D1D9",
+        "accent_color": "#D29922", # Gold
+        "grid_color": "#30363D",
+        "plot_bg": "#0E1117",
+        "paper_bg": "#0E1117",
+        "primary_line": "#D29922",
+        "secondary_line": "#58A6FF",
+        "marker_line": "#F0F6FC"
+    },
+     "Solar Light": {
+        "bg_color": "#FDF6E3", 
+        "secondary_bg_color": "#EEE8D5", 
+        "text_color": "#657B83", 
+        "accent_color": "#B58900", 
+        "grid_color": "#93A1A1", 
+        "plot_bg": "#FDF6E3",
+        "paper_bg": "#FDF6E3",
+        "primary_line": "#CB4B16", 
+        "secondary_line": "#268BD2", 
+        "marker_line": "#586E75" 
+    }
+}
+
+if 'selected_theme' not in st.session_state:
+    st.session_state['selected_theme'] = "Nordic Night"
+
+# Sidebar Theme Selector
+with st.sidebar:
+    st.session_state['selected_theme'] = st.selectbox(
+        "Select Theme", 
+        list(THEMES.keys()), 
+        index=list(THEMES.keys()).index(st.session_state['selected_theme'])
+    )
+
+theme = THEMES[st.session_state['selected_theme']]
+
+# Reduce vertical whitespace & Inject Theme CSS
+st.markdown(f"""
     <style>
-        .block-container {
+        .stApp {{
+            background-color: {theme['bg_color']};
+            color: {theme['text_color']};
+        }}
+        .block-container {{
             padding-top: 1rem;
             padding-bottom: 0rem;
             padding-left: 5rem;
             padding-right: 5rem;
-        }
-        h1 {
-            padding-top: 0rem;
-        }
+        }}
+        h1, h2, h3, h4, h5, h6, span, div, label, p {{
+            color: {theme['text_color']} !important;
+        }}
+        /* Sidebar background */
+        section[data-testid="stSidebar"] {{
+            background-color: {theme['secondary_bg_color']};
+        }}
+
+        /* Compact Sidebar Styling */
+        section[data-testid="stSidebar"] .block-container {{
+            padding-top: 1rem;
+            padding-bottom: 0rem;
+        }}
+        
+        /* Reduce Widget Spacing in Sidebar */
+        section[data-testid="stSidebar"] .stElementContainer {{
+            margin-bottom: -0.5rem; 
+        }}
+        
+         /* Inputs */
+        .stTextInput, .stNumberInput, .stSelectbox, .stSlider {{
+            color: {theme['text_color']};
+        }}
+        .stSelectbox > div > div {{
+             background-color: {theme['bg_color']};
+             color: {theme['text_color']};
+        }}
+        
+        /* File Uploader Styling */
+        [data-testid='stFileUploader'] {{
+            background-color: {theme['bg_color']};
+            border-radius: 5px;
+            padding: 10px;
+            border: 1px dashed {theme['grid_color']};
+        }}
+        [data-testid='stFileUploader'] section {{
+            background-color: {theme['bg_color']}; 
+        }}
+        [data-testid='stFileUploader'] small {{
+            color: {theme['text_color']} !important; 
+        }}
+        [data-testid='stFileUploader'] span {{
+             color: {theme['text_color']} !important; 
+        }}
+        /* Upload Button */
+        [data-testid='stFileUploader'] button {{
+             color: {theme['text_color']} !important;
+             border-color: {theme['accent_color']} !important;
+        }}
+        
+        /* Further compress file uploader container in sidebar */
+        [data-testid='stFileUploader'] {{
+            margin-bottom: -1rem;
+        }}
+        
         /* Custom CSS for Refresh Button */
-        div.stButton > button:first-child {
+        div.stButton > button:first-child {{
             font-weight: bold;
             width: 100%;
             border-radius: 5px;
-            border: 2px solid #ccc;
-        }
+            border: 2px solid {theme['accent_color']};
+            background-color: transparent; 
+            color: {theme['text_color']};
+        }}
+        div.stButton > button:first-child:hover {{
+            background-color: {theme['accent_color']};
+            color: {theme['bg_color']};
+            border-color: {theme['accent_color']};
+        }}
+        
+        /* Hide Streamlit Header Decoration and Footer */
+        header {{background: transparent !important;}}
+        div[data-testid="stDecoration"] {{visibility: hidden;}}
+        #MainMenu {{visibility: hidden;}}
+        footer {{visibility: hidden;}}
+        
+        /* Compact Sidebar Styling */
+        section[data-testid="stSidebar"] .block-container {{
+            padding-top: 2rem !important; /* Space for toggle */
+            padding-bottom: 0rem !important;
+            padding-left: 1rem !important;
+            padding-right: 1rem !important;
+        }}
+
+        /* Reduce Widget Spacing */
+        .stElementContainer {{
+            margin-bottom: -0.2rem !important;
+        }}
+        
+        /* Styled File Uploader Button (Match Refresh Button) */
+        [data-testid='stFileUploader'] button {{
+             font-size: 0.9rem !important;
+             font-weight: bold !important;
+             background-color: transparent !important;
+             border: 2px solid {theme['accent_color']} !important;
+             color: {theme['text_color']} !important;
+             border-radius: 5px;
+             padding: 0.2rem 0.5rem !important;
+             line-height: 1.2 !important;
+             min-height: 0px !important;
+        }}
+        [data-testid='stFileUploader'] button:hover {{
+             background-color: {theme['accent_color']} !important;
+             color: {theme['bg_color']} !important;
+             border-color: {theme['accent_color']} !important;
+        }}
+        
+        /* Compact File Uploader Dropzone */
+        [data-testid='stFileUploader'] section {{
+            padding: 1rem 0.5rem !important; /* Reduce vertical padding */
+            min-height: 0px !important;
+        }}
+        [data-testid='stFileUploader'] {{
+            margin-bottom: -1rem !important;
+        }}
+        
+        /* Theme Selector & Dropdown Styling */
+        .stSelectbox label {{
+            font-size: 0.9rem !important;
+            margin-bottom: 0px !important;
+        }}
+        /* Fix Dropdown Menu Colors (Portal/Popover) */
+        div[data-baseweb="popover"], div[data-baseweb="menu"], li {{
+            background-color: {theme['secondary_bg_color']} !important;
+            color: {theme['text_color']} !important;
+        }}
+        /* Highlight selection in dropdown */
+        li[aria-selected="true"] {{
+             background-color: {theme['accent_color']} !important;
+             color: {theme['secondary_bg_color']} !important;
+        }}
+        
+        hr {{
+            border-color: {theme['grid_color']};
+        }}
     </style>
 """, unsafe_allow_html=True)
 
-st.title("GC-MS Data Analysis")
+
+st.title("BridgeMS")
 
 # Session state initialization
 if 'loader' not in st.session_state:
@@ -339,6 +535,7 @@ with col_main:
         
         st.markdown("**Click on a point in the chart below to select a scan.**")
     
+
         # Create interactive TIC plot
         fig_tic = go.Figure()
         
@@ -350,7 +547,7 @@ with col_main:
             mode='lines+markers', 
             name=st.session_state['file_name'], 
             marker=dict(size=6, opacity=0), 
-            line=dict(color='royalblue', width=1),
+            line=dict(color=theme['primary_line'], width=1),
             hoverinfo='x+y',
             uid="primary_tic" # Helps Plotly preserve state (zoom) across reruns
         ))
@@ -369,7 +566,7 @@ with col_main:
                 y=tic_c_display, 
                 mode='lines', # No markers needed for secondary unless we want to click on it too
                 name=st.session_state['file_name_compare'], 
-                line=dict(color='darkorange', width=1),
+                line=dict(color=theme['secondary_line'], width=1),
                 hoverinfo='x+y',
                 uid="compare_tic"
             ))
@@ -383,7 +580,7 @@ with col_main:
                     x=rt_val, 
                     line_width=1, 
                     line_dash="dash", 
-                    line_color="gold"
+                    line_color=theme['marker_line']
                 )
                 # Label
                 fig_tic.add_annotation(
@@ -392,7 +589,7 @@ with col_main:
                     yref="paper",
                     text=name,
                     showarrow=False,
-                    font=dict(size=10, color="goldenrod")
+                    font=dict(size=10, color=theme['accent_color'])
                 )
         
         # Highlight selected time on TIC
@@ -401,17 +598,27 @@ with col_main:
         
         # Set layout for interactivity
         fig_tic.update_layout(
+            paper_bgcolor=theme['paper_bg'],
+            plot_bgcolor=theme['plot_bg'],
+            font=dict(color=theme['text_color']),
             xaxis=dict(
                 title="Retention Time (min)", 
                 showspikes=True, 
                 spikemode='across', 
                 spikesnap='cursor', 
                 spikedash='dash',
-                spikecolor='red',
+                spikecolor=theme['accent_color'],
                 spikethickness=1,
+                gridcolor=theme['grid_color'],
+                zerolinecolor=theme['grid_color'],
                 uirevision=True # Keep zoom
             ),
-            yaxis=dict(title="Total Intensity (Avg)", uirevision=True),
+            yaxis=dict(
+                title="Total Intensity (Avg)", 
+                gridcolor=theme['grid_color'],
+                zerolinecolor=theme['grid_color'],
+                uirevision=True
+            ),
             margin=dict(l=0, r=0, t=30, b=0),
             height=250,
             hovermode="x", 
@@ -527,7 +734,7 @@ with col_main:
                 st.error(f"Error processing spectrum for {name}: {e}")
     
         # Add Primary Spectrum
-        add_spectrum_trace(loader, current_scan_idx, 'royalblue', st.session_state['file_name'])
+        add_spectrum_trace(loader, current_scan_idx, theme['primary_line'], st.session_state['file_name'])
         
         # Add Compare Spectrum (if exists)
         if loader_compare:
@@ -536,19 +743,31 @@ with col_main:
             rt_c = rt_c / 60.0 # Convert to minutes first!
             idx_c = (np.abs(rt_c - current_rt)).argmin()
             
-            add_spectrum_trace(loader_compare, int(idx_c), 'darkorange', st.session_state['file_name_compare'])
+            add_spectrum_trace(loader_compare, int(idx_c), theme['secondary_line'], st.session_state['file_name_compare'])
     
         fig_ms.update_layout(
-            xaxis_title="m/z",
-            yaxis_title="Relative Intensity (%)",
-            yaxis_range=[0, 120], 
+            paper_bgcolor=theme['paper_bg'],
+            plot_bgcolor=theme['plot_bg'],
+            font=dict(color=theme['text_color']),
+            xaxis=dict(
+                title="m/z", 
+                gridcolor=theme['grid_color'],
+                zerolinecolor=theme['grid_color']
+            ),
+            yaxis=dict(
+                title="Relative Intensity (%)", 
+                range=[0, 120],
+                gridcolor=theme['grid_color'],
+                zerolinecolor=theme['grid_color']
+            ),
             margin=dict(l=0, r=0, t=30, b=0),
             height=250,
             bargap=0,
             barmode='overlay', # Overlay bars
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
         )
-        st.plotly_chart(fig_ms, use_container_width=True)
+        # Use on_select="ignore" for consistent behavior or just default
+        st.plotly_chart(fig_ms, use_container_width=True, key="ms_chart")
 
     else:
         st.info("Please upload a CDF file to begin.")

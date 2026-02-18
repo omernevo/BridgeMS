@@ -224,6 +224,19 @@ st.markdown(f"""
         hr {{
             border-color: {theme['grid_color']};
         }}
+        
+        /* Expander Styling */
+        .streamlit-expanderHeader {{
+            background-color: {theme['secondary_bg_color']} !important;
+            color: {theme['text_color']} !important;
+            border-radius: 5px;
+        }}
+        .streamlit-expanderContent {{
+            background-color: {theme['secondary_bg_color']} !important;
+            border-radius: 0 0 5px 5px;
+            border: 1px solid {theme['grid_color']};
+            border-top: none;
+        }}
     </style>
 """, unsafe_allow_html=True)
 
@@ -256,11 +269,48 @@ if 'pp_cutoff_start' not in st.session_state:
 if 'pp_cutoff_end' not in st.session_state:
     st.session_state['pp_cutoff_end'] = 60.0  # Default fallback
 if 'pp_noise_window' not in st.session_state:
-    st.session_state['pp_noise_window'] = 5
+    st.session_state['pp_noise_window'] = 15
 if 'pp_bleed_peak_size' not in st.session_state:
-    st.session_state['pp_bleed_peak_size'] = 30
+    st.session_state['pp_bleed_peak_size'] = 31
 if 'pp_spectral_cleaning' not in st.session_state:
-    st.session_state['pp_spectral_cleaning'] = 0.1
+    st.session_state['pp_spectral_cleaning'] = 1.0
+if 'pp_remove_contaminants' not in st.session_state:
+    st.session_state['pp_remove_contaminants'] = True # Default On
+
+def run_pipeline(loader_key=None):
+    """
+    Applies the full processing pipeline to the specified loader (or both if None).
+    """
+    loaders_to_process = []
+    if loader_key == 'loader' and st.session_state['loader']:
+        loaders_to_process.append(st.session_state['loader'])
+    elif loader_key == 'loader_compare' and st.session_state['loader_compare']:
+        loaders_to_process.append(st.session_state['loader_compare'])
+    else:
+        if st.session_state['loader']: loaders_to_process.append(st.session_state['loader'])
+        if st.session_state['loader_compare']: loaders_to_process.append(st.session_state['loader_compare'])
+        
+    for l in loaders_to_process:
+        if st.session_state['pp_compression'] > 0:
+             l.compress(
+                 st.session_state['pp_compression'],
+                 min_rt=st.session_state['pp_cutoff_start'] * 60.0,
+                 max_rt=st.session_state['pp_cutoff_end'] * 60.0
+             )
+             
+        if st.session_state['pp_remove_contaminants']:
+             l.apply_common_contaminants_removal()
+
+        if st.session_state['pp_noise_window'] > 0:
+             l.apply_noise_reduction(st.session_state['pp_noise_window'])
+             
+        if st.session_state['pp_bleed_peak_size'] > 0:
+             l.apply_column_bleed_correction(st.session_state['pp_bleed_peak_size'])
+             
+        if st.session_state['pp_spectral_cleaning'] > 0:
+             l.apply_spectral_cleaning(st.session_state['pp_spectral_cleaning'])
+
+
 
 def find_major_peaks(mz, intensity, threshold=1.0, distance=10.0):
     """
@@ -383,11 +433,10 @@ with st.sidebar:
                 # Apply Compression & Cutoffs
                 if st.session_state['pp_compression'] > 0:
                      with st.spinner("Processing (Compression + Cutoffs)..."):
-                        loader.compress(
-                             st.session_state['pp_compression'],
-                             min_rt=st.session_state['pp_cutoff_start'] * 60.0,
-                             max_rt=st.session_state['pp_cutoff_end'] * 60.0
-                         )
+                        # Run pipeline
+                        run_pipeline('loader')
+
+
 
     # Load Compare File
     if uploaded_file_compare is not None:
@@ -400,11 +449,9 @@ with st.sidebar:
                 # Apply Compression to Compare File too
                 # Use same target and cutoffs
                 if st.session_state['pp_compression'] > 0:
-                     loader_compare.compress(
-                         st.session_state['pp_compression'],
-                         min_rt=st.session_state['pp_cutoff_start'] * 60.0,
-                         max_rt=st.session_state['pp_cutoff_end'] * 60.0
-                     )
+                     # Run pipeline
+                     run_pipeline('loader_compare')
+
     else:
         # Clear comparison if removed
         if st.session_state['loader_compare'] is not None:
@@ -423,22 +470,8 @@ with col_analysis:
     with c_refresh:
         # Use use_container_width=True to make it wider (fill column)
         if st.button("Refresh", key="refresh_pipeline", use_container_width=True):
-            # Re-apply pipeline settings (Compression)
-            if st.session_state['loader'] and st.session_state['pp_compression'] > 0:
-                with st.spinner("Refreshing..."):
-                    st.session_state['loader'].compress(
-                        st.session_state['pp_compression'],
-                        min_rt=st.session_state['pp_cutoff_start'] * 60.0,
-                        max_rt=st.session_state['pp_cutoff_end'] * 60.0
-                    )
-            
-            if st.session_state['loader_compare'] and st.session_state['pp_compression'] > 0:
-                 st.session_state['loader_compare'].compress(
-                     st.session_state['pp_compression'],
-                     min_rt=st.session_state['pp_cutoff_start'] * 60.0,
-                     max_rt=st.session_state['pp_cutoff_end'] * 60.0
-                 )
-                 
+            with st.spinner("Refreshing..."):
+                 run_pipeline()
             st.rerun()
     
     with st.expander("Pre-processing"):
@@ -446,7 +479,8 @@ with col_analysis:
             "Compression (target N scans)", 
             min_value=1, 
             value=st.session_state['pp_compression'],
-            step=1
+            step=1,
+            on_change=run_pipeline
         )
         
         c1, c2 = st.columns(2)
@@ -455,37 +489,51 @@ with col_analysis:
                 "Cutoff start (min)", 
                 min_value=0.0, 
                 value=st.session_state['pp_cutoff_start'],
-                step=0.1
+                step=0.1,
+                on_change=run_pipeline
             )
         with c2:
             st.session_state['pp_cutoff_end'] = st.number_input(
                 "Cutoff end (min)", 
                 min_value=0.0, 
                 value=st.session_state['pp_cutoff_end'],
-                step=0.1
+                step=0.1,
+                on_change=run_pipeline
             )
             
         st.session_state['pp_noise_window'] = st.number_input(
             "Electric noise reduction (window size in scans)", 
             min_value=1, 
             value=st.session_state['pp_noise_window'],
-            step=1
+            step=1,
+            on_change=run_pipeline
+        )
+        
+        st.session_state['pp_remove_contaminants'] = st.checkbox(
+            "Remove common contaminants",
+            value=st.session_state['pp_remove_contaminants'],
+            on_change=run_pipeline,
+            help="Removes m/z: 18, 28, 32, 40, 44, 149, 207, 281"
         )
         
         st.session_state['pp_bleed_peak_size'] = st.number_input(
             "Column bleed (peak size in scans)", 
             min_value=1, 
             value=st.session_state['pp_bleed_peak_size'],
-            step=1
+            step=1,
+            on_change=run_pipeline
         )
         
         st.session_state['pp_spectral_cleaning'] = st.number_input(
-            "Spectral cleaning cutoff", 
+            "Spectral cleaning cutoff (%)", 
             min_value=0.0, 
+            max_value=100.0,
             value=st.session_state['pp_spectral_cleaning'],
             step=0.1,
-            format="%.2f"
+            format="%.2f",
+            on_change=run_pipeline
         )
+
         
     with st.expander("Identification"):
         st.write("Placeholder")

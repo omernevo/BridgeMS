@@ -2,6 +2,8 @@ import numpy as np
 import netCDF4 as nc
 import matplotlib.pyplot as plt
 import os
+from scipy.signal import savgol_filter
+from scipy.ndimage import minimum_filter1d
 
 class GCMSLoader:
     def __init__(self, file_path):
@@ -237,6 +239,166 @@ class GCMSLoader:
         self.n_scans = n_bins
         self.is_compressed = True
         print(f"Compressed to {self.n_scans} bins.")
+
+    def apply_noise_reduction(self, window_size, poly_order=2):
+        """
+        Applies Savitzky-Golay smoothing to the COMPRESSED data.
+        - window_size: The length of the filter window (must be odd).
+        - poly_order: The order of the polynomial used to fit the samples.
+        """
+        if not self.is_compressed or self.compressed_matrix is None:
+             print("Warning: Noise reduction requested but data is not compressed/loaded.")
+             return
+
+        n_scans, n_mz = self.compressed_matrix.shape
+        
+        # Ensure window_size is odd and within bounds
+        if window_size % 2 == 0:
+            window_size += 1
+            
+        if window_size > n_scans:
+            # If window is larger than data, cap it to largest odd number < n_scans
+            window_size = n_scans if n_scans % 2 != 0 else n_scans - 1
+            
+        if window_size < 3:
+             print(f"Window size {window_size} too small for smoothing. Skipping.")
+             return
+             
+        print(f"Applying Savitzky-Golay smoothing (window={window_size}, poly={poly_order})...")
+        
+        # Apply filter to each m/z channel (column)
+        # axis=0 means we filter along the time dimension (scans)
+        
+        try:
+            # Using scipy's savgol_filter which is vectorized
+            # matrix is (n_scans, n_mz)
+            smoothed_matrix = savgol_filter(self.compressed_matrix, window_length=window_size, polyorder=poly_order, axis=0)
+            
+            # Ensure non-negative results (smoothing can introduce negative artefacts)
+            smoothed_matrix[smoothed_matrix < 0] = 0
+            
+            self.compressed_matrix = smoothed_matrix
+            
+            # Re-calculate TIC from smoothed data
+            self.tic = np.sum(self.compressed_matrix, axis=1)
+            
+            print("Smoothing complete.")
+            
+        except Exception as e:
+            print(f"Error during smoothing: {e}")
+
+    def apply_column_bleed_correction(self, window_size):
+        """
+        Applies a rolling minimum subtraction to correct baseline/column bleed.
+        - window_size: The window size for the minimum filter (in scans).
+        """
+        if not self.is_compressed or self.compressed_matrix is None:
+             print("Warning: Bleed correction requested but data is not compressed/loaded.")
+             return
+
+        if window_size < 1:
+            return
+            
+        print(f"Applying Column Bleed Correction (window={window_size})...")
+        
+        try:
+            # Calculate baseline using minimum filter along time axis (axis=0)
+            # matrix is (n_scans, n_mz)
+            baseline = minimum_filter1d(self.compressed_matrix, size=int(window_size), axis=0, mode='nearest')
+            
+            # Subtract baseline
+            corrected_matrix = self.compressed_matrix - baseline
+            
+            # Ensure non-negative (should be non-negative by definition if baseline <= val, but float errors)
+            corrected_matrix[corrected_matrix < 0] = 0
+            
+            self.compressed_matrix = corrected_matrix
+            
+            # Re-calculate TIC from corrected data
+            self.tic = np.sum(self.compressed_matrix, axis=1)
+            
+            print("Bleed correction complete.")
+            
+        except Exception as e:
+            print(f"Error during bleed correction: {e}")
+
+    def apply_spectral_cleaning(self, cutoff_percentage):
+        """
+        Sets small ion intensities to 0 based on a percentage of the max intensity PER SCAN.
+        - cutoff_percentage: Threshold as a percentage (0-100) of the scan's max intensity.
+        """
+        if not self.is_compressed or self.compressed_matrix is None:
+             print("Warning: Spectral cleaning requested but data is not compressed/loaded.")
+             return
+
+        if cutoff_percentage <= 0:
+            return
+
+        print(f"Applying Spectral Cleaning (cutoff={cutoff_percentage}%)...")
+        
+        try:
+            # Iterate per scan (row)
+            # matrix is (n_scans, n_mz)
+            
+            # Vectorized approach:
+            # 1. Find max per row (scan)
+            # keepdims=True to allow broadcasting
+            max_intensities = np.max(self.compressed_matrix, axis=1, keepdims=True)
+            
+            # 2. Calculate threshold per scan
+            thresholds = max_intensities * (cutoff_percentage / 100.0)
+            
+            # 3. Create mask where intensity < threshold
+            mask = self.compressed_matrix < thresholds
+            
+            # 4. Apply mask (set to 0)
+            # We modify in place
+            self.compressed_matrix[mask] = 0
+            
+            # Re-calculate TIC
+            self.tic = np.sum(self.compressed_matrix, axis=1)
+            
+            print("Spectral cleaning complete.")
+            
+        except Exception as e:
+            print(f"Error during spectral cleaning: {e}")
+
+    def apply_common_contaminants_removal(self):
+        """
+        Removes specific m/z columns that correspond to common contaminants.
+        Contaminants: 18 (H2O), 28 (N2), 32 (O2), 40 (Ar), 44 (CO2), 149 (Plasticizer), 207 (Column bleed/septum), 281 (Column bleed).
+        """
+        if not self.is_compressed or self.compressed_matrix is None:
+             print("Warning: Contaminant removal requested but data is not compressed/loaded.")
+             return
+
+        print("Removing common contaminants...")
+        
+        contaminants = [18, 28, 32, 40, 44, 149, 207, 281]
+        
+        try:
+            # Efficiently zero out columns corresponding to these m/z values
+            # We need to find the column index for each m/z
+            # self.mz_axis contains the m/z values for each column
+            
+            # Use np.isin to find indices of contaminants in mz_axis
+            mask = np.isin(self.mz_axis, contaminants)
+            
+            if np.any(mask):
+                # Set those columns to 0
+                # self.compressed_matrix is (n_scans, n_mz)
+                # We want to set columns where mask is True to 0
+                self.compressed_matrix[:, mask] = 0
+                
+                # Re-calculate TIC
+                self.tic = np.sum(self.compressed_matrix, axis=1)
+                
+                print(f"Removed contaminants: {self.mz_axis[mask]}")
+            else:
+                print("No common contaminants found in current m/z range.")
+            
+        except Exception as e:
+            print(f"Error during contaminant removal: {e}")
             
     def get_tic(self):
         """Returns retention_times, tic."""

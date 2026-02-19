@@ -89,7 +89,7 @@ st.markdown(f"""
             padding-left: 5rem;
             padding-right: 5rem;
         }}
-        h1, h2, h3, h4, h5, h6, span, div, label, p {{
+        h1, h2, h3, h4, h5, h6, label, p {{
             color: {theme['text_color']} !important;
         }}
         /* Sidebar background */
@@ -107,6 +107,31 @@ st.markdown(f"""
         section[data-testid="stSidebar"] .stElementContainer {{
             margin-bottom: -0.5rem; 
         }}
+
+        /* Tooltip Icon Styling */
+        [data-testid="stTooltipIcon"] {{
+            color: {theme['accent_color']} !important;
+        }}
+        [data-testid="stTooltipIcon"] svg {{
+           fill: {theme['accent_color']} !important;
+        }}
+
+        /* Tooltip Content Styling - Force high contrast with darker background */
+        div[data-baseweb="tooltip"], div[role="tooltip"], div[data-baseweb="popover"] {{
+            background-color: {theme['bg_color']} !important;
+            color: {theme['text_color']} !important;
+            border: 1px solid {theme['accent_color']} !important;
+            border-radius: 5px;
+            opacity: 1 !important;
+        }}
+        
+        /* Force inner content to match */
+        div[data-baseweb="tooltip"] > div, div[data-baseweb="popover"] > div {{
+            background-color: {theme['bg_color']} !important;
+            color: {theme['text_color']} !important;
+        }}
+
+
         
          /* Inputs */
         .stTextInput, .stNumberInput, .stSelectbox, .stSlider {{
@@ -215,6 +240,7 @@ st.markdown(f"""
             background-color: {theme['secondary_bg_color']} !important;
             color: {theme['text_color']} !important;
         }}
+
         /* Highlight selection in dropdown */
         li[aria-selected="true"] {{
              background-color: {theme['accent_color']} !important;
@@ -225,23 +251,32 @@ st.markdown(f"""
             border-color: {theme['grid_color']};
         }}
         
-        /* Expander Styling */
-        .streamlit-expanderHeader {{
+        /* Expander Styling - Improved for Dark Themes */
+        .streamlit-expanderHeader, div[data-testid="stExpander"] details > summary {{
             background-color: {theme['secondary_bg_color']} !important;
             color: {theme['text_color']} !important;
             border-radius: 5px;
+            border: 1px solid {theme['grid_color']};
         }}
-        .streamlit-expanderContent {{
+        
+        /* Hover Effect */
+        .streamlit-expanderHeader:hover, div[data-testid="stExpander"] details > summary:hover {{
+             color: {theme['accent_color']} !important;
+        }}
+
+        /* Expander Content */
+        .streamlit-expanderContent, div[data-testid="stExpander"] details > div[data-testid="stExpanderContent"] {{
             background-color: {theme['secondary_bg_color']} !important;
             border-radius: 0 0 5px 5px;
             border: 1px solid {theme['grid_color']};
             border-top: none;
         }}
+
     </style>
 """, unsafe_allow_html=True)
 
 
-st.title("BridgeMS")
+st.title("BridgeMS alpha version 0.0.1")
 
 # Session state initialization
 if 'loader' not in st.session_state:
@@ -276,6 +311,16 @@ if 'pp_spectral_cleaning' not in st.session_state:
     st.session_state['pp_spectral_cleaning'] = 1.0
 if 'pp_remove_contaminants' not in st.session_state:
     st.session_state['pp_remove_contaminants'] = True # Default On
+
+# Identification defaults
+if 'id_column' not in st.session_state:
+    st.session_state['id_column'] = "DB5-like"
+if 'id_ri_penalty' not in st.session_state:
+    st.session_state['id_ri_penalty'] = "standard"
+if 'id_use_bayesian' not in st.session_state:
+    st.session_state['id_use_bayesian'] = True
+if 'id_kingdom' not in st.session_state:
+    st.session_state['id_kingdom'] = "plant"
 
 def run_pipeline(loader_key=None):
     """
@@ -480,7 +525,8 @@ with col_analysis:
             min_value=1, 
             value=st.session_state['pp_compression'],
             step=1,
-            on_change=run_pipeline
+            on_change=run_pipeline,
+            help="Reduces file size by binning scans (per ion) to a target number. Preserves peak integrity."
         )
         
         c1, c2 = st.columns(2)
@@ -490,7 +536,8 @@ with col_analysis:
                 min_value=0.0, 
                 value=st.session_state['pp_cutoff_start'],
                 step=0.1,
-                on_change=run_pipeline
+                on_change=run_pipeline,
+                help="Excludes beginning of chromatogram (e.g. solvent delay)."
             )
         with c2:
             st.session_state['pp_cutoff_end'] = st.number_input(
@@ -498,7 +545,8 @@ with col_analysis:
                 min_value=0.0, 
                 value=st.session_state['pp_cutoff_end'],
                 step=0.1,
-                on_change=run_pipeline
+                on_change=run_pipeline,
+                help="Excludes end of chromatogram."
             )
             
         st.session_state['pp_noise_window'] = st.number_input(
@@ -506,14 +554,15 @@ with col_analysis:
             min_value=1, 
             value=st.session_state['pp_noise_window'],
             step=1,
-            on_change=run_pipeline
+            on_change=run_pipeline,
+            help="Smoothes high-frequency noise using Savitzky-Golay. Larger windows smooth more but may distort peak shapes."
         )
         
         st.session_state['pp_remove_contaminants'] = st.checkbox(
             "Remove common contaminants",
             value=st.session_state['pp_remove_contaminants'],
             on_change=run_pipeline,
-            help="Removes m/z: 18, 28, 32, 40, 44, 149, 207, 281"
+            help="Removes specific ions (18, 28, 32, 40, 44)."
         )
         
         st.session_state['pp_bleed_peak_size'] = st.number_input(
@@ -521,7 +570,8 @@ with col_analysis:
             min_value=1, 
             value=st.session_state['pp_bleed_peak_size'],
             step=1,
-            on_change=run_pipeline
+            on_change=run_pipeline,
+            help="Corrects baseline drift by subtracting local minimums. Window size ≈ peak width."
         )
         
         st.session_state['pp_spectral_cleaning'] = st.number_input(
@@ -531,20 +581,41 @@ with col_analysis:
             value=st.session_state['pp_spectral_cleaning'],
             step=0.1,
             format="%.2f",
-            on_change=run_pipeline
+            on_change=run_pipeline,
+            help="Removes ions with intensity below this % threshold in each scan."
         )
 
         
     with st.expander("Identification"):
-        st.write("Placeholder")
+        st.session_state['id_column'] = st.selectbox(
+            "Column",
+            ["DB1-like", "DB5-like", "DB-WAX-like"],
+            index=["DB1-like", "DB5-like", "DB-WAX-like"].index(st.session_state['id_column']),
+            help="Select the column type used for analysis. Used for RI calculation."
+        )
+
+        st.session_state['id_ri_penalty'] = st.selectbox(
+            "RI Penalty",
+            ["none", "light", "standard", "heavy"],
+            index=["none", "light", "standard", "heavy"].index(st.session_state['id_ri_penalty']),
+            help="Penalize matches with larger retention index deviations."
+        )
+
+        st.session_state['id_use_bayesian'] = st.checkbox(
+            "Use Bayesian scoring",
+            value=st.session_state['id_use_bayesian'],
+            help="Enable Bayesian scoring to improve identification accuracy."
+        )
+
+        if st.session_state['id_use_bayesian']:
+            st.session_state['id_kingdom'] = st.selectbox(
+                "Kingdom",
+                ["plant", "animal", "fungi", "bacteria/archaea"],
+                index=["plant", "animal", "fungi", "bacteria/archaea"].index(st.session_state['id_kingdom']),
+                help="Select the biological kingdom to refine Bayesian priors."
+            )
         
     with st.expander("Deconvolution"):
-        st.write("Placeholder")
-
-    with st.expander("Alignment"):
-        st.write("Placeholder")
-
-    with st.expander("Quantification"):
         st.write("Placeholder")
 
     with st.expander("Batch analysis"):

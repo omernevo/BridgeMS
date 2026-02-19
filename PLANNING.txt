@@ -1,0 +1,24 @@
+IDENTIFICATION module
+
+* Parse MSPs; include RIs where possible
+
+* Cosine similarity module
+
+* RI penalty module
+- nistchempy to get RIs for the column
+
+* Bayesian scoring module
+    - Download NPBS Atlas
+    -Write module
+
+Write full module incorporating all
+
+Settings:
+- Column used (for RI)
+-organ
+-Heavy ion bias
+-RI penalty
+-Bayesian scoring - USE or NOT USE
+- if use: priors for kigdom, organ, sample type
+
+*

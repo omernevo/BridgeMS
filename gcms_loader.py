@@ -366,7 +366,7 @@ class GCMSLoader:
     def apply_common_contaminants_removal(self):
         """
         Removes specific m/z columns that correspond to common contaminants.
-        Contaminants: 18 (H2O), 28 (N2), 32 (O2), 40 (Ar), 44 (CO2), 149 (Plasticizer), 207 (Column bleed/septum), 281 (Column bleed).
+        Contaminants: 18 (H2O), 28 (N2), 32 (O2), 40 (Ar), 44 (CO2).
         """
         if not self.is_compressed or self.compressed_matrix is None:
              print("Warning: Contaminant removal requested but data is not compressed/loaded.")
@@ -374,7 +374,7 @@ class GCMSLoader:
 
         print("Removing common contaminants...")
         
-        contaminants = [18, 28, 32, 40, 44, 149, 207, 281]
+        contaminants = [18, 28, 32, 40, 44]
         
         try:
             # Efficiently zero out columns corresponding to these m/z values

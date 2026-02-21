@@ -1,11 +1,13 @@
 import streamlit as st
 import numpy as np
+import pandas as pd
 import plotly.graph_objects as go
 import tempfile
 import os
 import uuid 
 from gcms_loader import GCMSLoader
 from ri_analyzer import AlkaneStandardAnalyzer, calculate_retention_index
+from deconvolution import Deconvoluter
 
 # Page configuration
 st.set_page_config(page_title="GC-MS Viewer", layout="wide")
@@ -86,11 +88,28 @@ st.markdown(f"""
         .block-container {{
             padding-top: 1rem;
             padding-bottom: 0rem;
-            padding-left: 5rem;
-            padding-right: 5rem;
+            padding-left: 1rem;
+            padding-right: 1rem;
+        }}
+        @media (min-width: 1200px) {{
+            .block-container {{
+                padding-left: 4rem;
+                padding-right: 4rem;
+            }}
         }}
         h1, h2, h3, h4, h5, h6, label, p {{
             color: {theme['text_color']} !important;
+        }}
+        /* Mobile/Small Screen Tweaks */
+        @media (max-width: 800px) {{
+             .block-container {{
+                padding-left: 0.5rem;
+                padding-right: 0.5rem;
+            }}
+            h1 {{ font-size: 1.5rem !important; }}
+            h2 {{ font-size: 1.25rem !important; }}
+            h3 {{ font-size: 1.1rem !important; }}
+            .stButton button {{ font-size: 0.8rem !important; }}
         }}
         /* Sidebar background */
         section[data-testid="stSidebar"] {{
@@ -146,7 +165,7 @@ st.markdown(f"""
         [data-testid='stFileUploader'] {{
             background-color: {theme['bg_color']};
             border-radius: 5px;
-            padding: 10px;
+            padding: 10px !important; /* Relaxed padding */
             border: 1px dashed {theme['grid_color']};
         }}
         [data-testid='stFileUploader'] section {{
@@ -165,8 +184,9 @@ st.markdown(f"""
         }}
         
         /* Further compress file uploader container in sidebar */
+        /* Further compress file uploader container in sidebar */
         [data-testid='stFileUploader'] {{
-            margin-bottom: -1rem;
+            margin-bottom: -1rem !important; /* Relaxed margin */
         }}
         
         /* Custom CSS for Refresh Button */
@@ -192,10 +212,10 @@ st.markdown(f"""
         
         /* Compact Sidebar Styling */
         section[data-testid="stSidebar"] .block-container {{
-            padding-top: 2rem !important; /* Space for toggle */
+            padding-top: 1rem !important; 
             padding-bottom: 0rem !important;
-            padding-left: 1rem !important;
-            padding-right: 1rem !important;
+            padding-left: 0.5rem !important;
+            padding-right: 0.5rem !important;
         }}
 
         /* Reduce Widget Spacing */
@@ -205,15 +225,16 @@ st.markdown(f"""
         
         /* Styled File Uploader Button (Match Refresh Button) */
         [data-testid='stFileUploader'] button {{
-             font-size: 0.9rem !important;
+             font-size: 0.8rem !important; /* Slightly larger */
              font-weight: bold !important;
              background-color: transparent !important;
-             border: 2px solid {theme['accent_color']} !important;
+             border: 1px solid {theme['accent_color']} !important;
              color: {theme['text_color']} !important;
-             border-radius: 5px;
-             padding: 0.2rem 0.5rem !important;
+             border-radius: 4px; 
+             padding: 0.2rem 0.5rem !important; /* Restore some padding */
              line-height: 1.2 !important;
              min-height: 0px !important;
+             height: auto !important;
         }}
         [data-testid='stFileUploader'] button:hover {{
              background-color: {theme['accent_color']} !important;
@@ -223,11 +244,16 @@ st.markdown(f"""
         
         /* Compact File Uploader Dropzone */
         [data-testid='stFileUploader'] section {{
-            padding: 1rem 0.5rem !important; /* Reduce vertical padding */
+            padding: 0.5rem !important; /* Relaxed dropzone padding */
             min-height: 0px !important;
         }}
-        [data-testid='stFileUploader'] {{
-            margin-bottom: -1rem !important;
+        
+        /* Reduce text size in uploader */
+        [data-testid='stFileUploader'] small {{
+            display: none; /* Hide 'Limit 200MB' text */
+        }}
+        [data-testid='stFileUploader'] span {{
+            font-size: 0.8rem !important; /* Slightly larger */
         }}
         
         /* Theme Selector & Dropdown Styling */
@@ -289,6 +315,8 @@ if 'file_name_compare' not in st.session_state:
     st.session_state['file_name_compare'] = None
 if 'selected_scan_idx' not in st.session_state:
     st.session_state['selected_scan_idx'] = 0
+if 'slider_scan_idx' not in st.session_state:
+    st.session_state['slider_scan_idx'] = 0
 if 'zoom_uid' not in st.session_state:
     st.session_state['zoom_uid'] = str(uuid.uuid4())
 if 'ri_markers' not in st.session_state:
@@ -311,16 +339,32 @@ if 'pp_spectral_cleaning' not in st.session_state:
     st.session_state['pp_spectral_cleaning'] = 1.0
 if 'pp_remove_contaminants' not in st.session_state:
     st.session_state['pp_remove_contaminants'] = True # Default On
+if 'pp_show_original' not in st.session_state:
+    st.session_state['pp_show_original'] = False
+
+# Deconvolution defaults
+if 'deconv_variance_threshold' not in st.session_state:
+    st.session_state['deconv_variance_threshold'] = 1.0
+if 'deconv_noise_offset' not in st.session_state:
+    st.session_state['deconv_noise_offset'] = 1.0
+if 'deconv_min_area' not in st.session_state:
+    st.session_state['deconv_min_area'] = 100000.0
+if 'deconv_prominence' not in st.session_state:
+    st.session_state['deconv_prominence'] = 0.5
 
 # Identification defaults
 if 'id_column' not in st.session_state:
     st.session_state['id_column'] = "DB5-like"
 if 'id_ri_penalty' not in st.session_state:
     st.session_state['id_ri_penalty'] = "standard"
-if 'id_use_bayesian' not in st.session_state:
-    st.session_state['id_use_bayesian'] = True
+if 'id_exclude_by_kingdom' not in st.session_state:
+    st.session_state['id_exclude_by_kingdom'] = True
 if 'id_kingdom' not in st.session_state:
     st.session_state['id_kingdom'] = "plant"
+if 'id_forward_score' not in st.session_state:
+    st.session_state['id_forward_score'] = 800
+if 'id_reverse_score' not in st.session_state:
+    st.session_state['id_reverse_score'] = 850
 
 def run_pipeline(loader_key=None):
     """
@@ -355,7 +399,20 @@ def run_pipeline(loader_key=None):
         if st.session_state['pp_spectral_cleaning'] > 0:
              l.apply_spectral_cleaning(st.session_state['pp_spectral_cleaning'])
 
-
+        # DECONVOLUTION
+        try:
+            if hasattr(l, 'compressed_matrix') and l.compressed_matrix is not None:
+                dec = Deconvoluter(l.compressed_matrix, l.retention_times, l.mz_axis)
+                peaks, df = dec.deconvolute(
+                    variance_threshold=st.session_state['deconv_variance_threshold'],
+                    noise_offset=st.session_state['deconv_noise_offset'],
+                    minimum_area_threshold=st.session_state['deconv_min_area'],
+                    prominence_factor=st.session_state['deconv_prominence'] / 100.0
+                )
+                l.deconv_peaks = peaks
+                l.deconv_df = df
+        except Exception as e:
+            st.error(f"Deconvolution failed: {e}")
 
 def find_major_peaks(mz, intensity, threshold=1.0, distance=10.0):
     """
@@ -422,14 +479,22 @@ def load_cdf_file(uploaded_file):
 
 # Sidebar for file upload
 with st.sidebar:
-    st.header("Upload Data")
+    st.markdown("### Upload Data")
     uploaded_file = st.file_uploader("Primary File (CDF)", type=["cdf", "CDF"], key="primary_uploader")
     
-    st.divider()
-    
+    # DEBUG LOADER FOR AUTOMATED TESTING
+    if st.button("Load Linda CDF (Debug)"):
+        with open("linda_nt080-b_5.CDF", "rb") as f:
+            class DummyFile:
+                def __init__(self, data):
+                    self.data = data
+                    self.name = "linda_nt080-b_5.CDF"
+                def getvalue(self):
+                    return self.data
+            uploaded_file = DummyFile(f.read())
+            
     uploaded_file_compare = st.file_uploader("Compare File (Optional)", type=["cdf", "CDF"], key="compare_uploader")
 
-    st.divider()
     
     uploaded_std = st.file_uploader("Standard Sample (Alkane)", type=["cdf", "CDF"], key="std_uploader")
 
@@ -504,14 +569,16 @@ with st.sidebar:
             st.session_state['file_name_compare'] = None
 
 # Main Layout
-col_main, col_analysis = st.columns([8, 2])
+# Main Layout
+# Adjust ratio to give more space to controls on smaller screens
+col_main, col_analysis = st.columns([3, 1])
 
 with col_analysis:
     # Pipeline Header with Refresh Button
     # Use Equal columns to give button plenty of space
-    c_pipe, c_refresh = st.columns([2, 3])
+    c_pipe, c_refresh = st.columns([1, 1])
     with c_pipe:
-        st.markdown("### Pipeline")
+        st.markdown("#### Pipeline")
     with c_refresh:
         # Use use_container_width=True to make it wider (fill column)
         if st.button("Refresh", key="refresh_pipeline", use_container_width=True):
@@ -585,8 +652,35 @@ with col_analysis:
             help="Removes ions with intensity below this % threshold in each scan."
         )
 
+        st.session_state['pp_show_original'] = st.checkbox(
+            "Show original chromatogram",
+            value=st.session_state['pp_show_original'],
+            help="When on, draw the original chromatogram as loaded, before all processing (compression, cutoffs, noise reduction etc)."
+        )
+
         
     with st.expander("Identification"):
+        # Forward and Reverse scores on the same line
+        c_fwd, c_rev = st.columns(2)
+        with c_fwd:
+            st.session_state['id_forward_score'] = st.number_input(
+                "Forward",
+                min_value=0,
+                max_value=1000,
+                value=st.session_state['id_forward_score'],
+                step=10,
+                help="Minimum forward match score (0-1000)."
+            )
+        with c_rev:
+             st.session_state['id_reverse_score'] = st.number_input(
+                "Reverse",
+                min_value=0,
+                max_value=1000,
+                value=st.session_state['id_reverse_score'],
+                step=10,
+                help="Minimum reverse match score (0-1000)."
+            )
+
         st.session_state['id_column'] = st.selectbox(
             "Column",
             ["DB1-like", "DB5-like", "DB-WAX-like"],
@@ -601,22 +695,53 @@ with col_analysis:
             help="Penalize matches with larger retention index deviations."
         )
 
-        st.session_state['id_use_bayesian'] = st.checkbox(
-            "Use Bayesian scoring",
-            value=st.session_state['id_use_bayesian'],
-            help="Enable Bayesian scoring to improve identification accuracy."
+        st.session_state['id_exclude_by_kingdom'] = st.checkbox(
+            "Exclude compounds not found in kingdom",
+            value=st.session_state['id_exclude_by_kingdom'],
+            help="Exclude compounds that are not known to exist in the selected kingdom."
         )
 
-        if st.session_state['id_use_bayesian']:
+        if st.session_state['id_exclude_by_kingdom']:
             st.session_state['id_kingdom'] = st.selectbox(
                 "Kingdom",
                 ["plant", "animal", "fungi", "bacteria/archaea"],
                 index=["plant", "animal", "fungi", "bacteria/archaea"].index(st.session_state['id_kingdom']),
-                help="Select the biological kingdom to refine Bayesian priors."
+                help="Select the biological kingdom to filter candidates."
             )
         
     with st.expander("Deconvolution"):
-        st.write("Placeholder")
+        st.session_state['deconv_variance_threshold'] = st.number_input(
+            "Variance Threshold (%)", 
+            min_value=0.1, 
+            value=st.session_state['deconv_variance_threshold'],
+            step=0.1,
+            on_change=run_pipeline,
+            help="Minimum variance explained by a singular value to be considered a pure component."
+        )
+        st.session_state['deconv_noise_offset'] = st.number_input(
+            "Noise Offset (SIMPLISMA)", 
+            min_value=0.1, 
+            value=st.session_state['deconv_noise_offset'],
+            step=0.1,
+            on_change=run_pipeline,
+            help="Noise offset to prevent baseline noise from being selected as pure variables."
+        )
+        st.session_state['deconv_prominence'] = st.number_input(
+            "Peak Finding Sensitivity (%)", 
+            min_value=0.001, 
+            value=st.session_state['deconv_prominence'],
+            step=0.05,
+            on_change=run_pipeline,
+            help="Threshold for finding regions of interest. Lower finds more peaks."
+        )
+        st.session_state['deconv_min_area'] = st.number_input(
+            "Minimum Peak Area", 
+            min_value=0.0, 
+            value=float(st.session_state['deconv_min_area']),
+            step=10000.0,
+            on_change=run_pipeline,
+            help="Discard resolved components with an integrated area below this value."
+        )
 
     with st.expander("Batch analysis"):
         st.write("Placeholder")
@@ -644,6 +769,29 @@ with col_main:
              st.session_state['selected_scan_idx'] = len(rt) - 1
         if st.session_state['selected_scan_idx'] < 0:
              st.session_state['selected_scan_idx'] = 0
+             
+        # Parse Streamlit's automatic Plotly event state BEFORE rendering the chart
+        # This completely eliminates double-rerun zoom drop race conditions.
+        if "tic_chart" in st.session_state:
+            tic_event = st.session_state["tic_chart"]
+            if isinstance(tic_event, dict) and "selection" in tic_event and tic_event["selection"]["points"]:
+                clicked_point = tic_event["selection"]["points"][0]
+                clicked_rt = clicked_point["x"]
+                idx = (np.abs(rt - clicked_rt)).argmin()
+                if idx != st.session_state['selected_scan_idx']:
+                     st.session_state['selected_scan_idx'] = int(idx)
+                     st.session_state['slider_scan_idx'] = int(idx)
+                     
+        if "components_df" in st.session_state:
+            comp_state = st.session_state["components_df"]
+            if isinstance(comp_state, dict) and "selection" in comp_state and comp_state["selection"]["rows"]:
+                selected_row_idx = comp_state["selection"]["rows"][0]
+                if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
+                    if selected_row_idx < len(loader.deconv_df):
+                        target_scan = int(loader.deconv_df.iloc[selected_row_idx]['Scan_Index'])
+                        if target_scan != st.session_state['selected_scan_idx']:
+                             st.session_state['selected_scan_idx'] = target_scan
+                             st.session_state['slider_scan_idx'] = target_scan
         
         # --- Upper Section: TIC ---
         title_text = f"TIC - {st.session_state['file_name']}"
@@ -658,6 +806,22 @@ with col_main:
         # Create interactive TIC plot
         fig_tic = go.Figure()
         
+        # Original Primary Trace (if enabled)
+        if st.session_state.get('pp_show_original', False):
+            if hasattr(loader, 'original_retention_times') and hasattr(loader, 'original_tic'):
+                orig_rt = loader.original_retention_times / 60.0
+                orig_tic = loader.original_tic
+                fig_tic.add_trace(go.Scattergl(
+                    x=orig_rt,
+                    y=orig_tic,
+                    mode='lines',
+                    name=st.session_state['file_name'] + ' (Original)',
+                    line=dict(color='gray', width=1),
+                    opacity=0.5,
+                    hoverinfo='skip',
+                    uid="primary_tic_original"
+                ))
+
         # Primary Trace
         # Use Scattergl for better performance with large datasets (e.g. 15k points)
         fig_tic.add_trace(go.Scattergl(
@@ -680,6 +844,22 @@ with col_main:
             rt_c_display = rt_c
             tic_c_display = tic_c
             
+            # Original Secondary Trace (if enabled)
+            if st.session_state.get('pp_show_original', False):
+                if hasattr(loader_compare, 'original_retention_times') and hasattr(loader_compare, 'original_tic'):
+                    orig_rt_c = loader_compare.original_retention_times / 60.0
+                    orig_tic_c = loader_compare.original_tic
+                    fig_tic.add_trace(go.Scattergl(
+                        x=orig_rt_c,
+                        y=orig_tic_c,
+                        mode='lines',
+                        name=st.session_state['file_name_compare'] + ' (Original)',
+                        line=dict(color='gray', width=1),
+                        opacity=0.3,
+                        hoverinfo='skip',
+                        uid="compare_tic_original"
+                    ))
+
             fig_tic.add_trace(go.Scattergl(
                 x=rt_c_display, 
                 y=tic_c_display, 
@@ -715,6 +895,129 @@ with col_main:
         selected_scan = st.session_state['selected_scan_idx']
         selected_rt = rt[selected_scan] 
         
+        # Deconvolution Peaks
+        if hasattr(loader, 'deconv_peaks') and loader.deconv_peaks:
+            peak_rts = [p['RT'] / 60.0 for p in loader.deconv_peaks]
+            # Use 'yref=paper' logic by setting y=1 on a secondary invisible y-axis 
+            # OR we can simply draw them at y=1 on a normalized scale, but Plotly supports yref='paper' for symbols as annotations.
+            # However, Scattergl markers must use raw y-values. To make them visible regardless of zoom,
+            # we can calculate their local heights but the user wants them at the top. We'll use y=1 on a secondary axis or stick to max(tic).
+            # The most robust way to keep it at the top while zooming is using shape/annotations, but we have 95 points.
+            # Let's attach them to the actual TIC height at that RT + a small offset so they track the data zoom:
+            peak_ints = [tic_display[min(p['Scan_Index'], len(tic_display)-1)] * 1.05 for p in loader.deconv_peaks]
+            peak_texts = [p['Peak_ID'] for p in loader.deconv_peaks]
+            
+            # Find which peak to highlight based on selected scan
+            best_peak = None
+            max_contribution = 0
+            
+            # Robust Selection Strategy 1: User clicked exactly inside a nonzero peak profile
+            for p in loader.deconv_peaks:
+                if selected_scan < len(p['Profile']):
+                    contribution = p['Profile'][selected_scan]
+                    if contribution > max_contribution and contribution > 0:
+                        max_contribution = contribution
+                        best_peak = p
+                        
+            # Robust Selection Strategy 2: User clicked the list marker causing exact index match
+            if best_peak is None:
+                for p in loader.deconv_peaks:
+                    if p['Scan_Index'] == selected_scan:
+                        best_peak = p
+                        break
+                        
+            # Robust Selection Strategy 3: User clicked near a triangle marker but Plotly snapped to slightly adjacent bin
+            if best_peak is None:
+                min_dist = 999
+                for p in loader.deconv_peaks:
+                    peak_rt_mins = p['RT'] / 60.0
+                    dist = abs(selected_rt - peak_rt_mins)
+                    if dist < min_dist and dist < (5.0 / 60.0): # Within 5 seconds
+                        min_dist = dist
+                        best_peak = p
+            
+            highlight_peak_id = best_peak['Peak_ID'] if best_peak else None
+
+            # Base Unselected Peaks (Static structural trace to prevent Plotly WebGL zoom drop)
+            fig_tic.add_trace(go.Scattergl(
+                x=peak_rts,
+                y=peak_ints,
+                mode='markers',
+                marker=dict(symbol='triangle-down', size=12, color='#00FF00', line=dict(color='black', width=1)), 
+                name='Deconvoluted Peaks',
+                hovertext=peak_texts,
+                hoverinfo='text+x',
+                uid="deconv_peaks_base"
+            ))
+            
+            # Selected Peak Highlight Overlay (Padded to maintain structure)
+            hl_marker_x = [None] * len(peak_rts)
+            hl_marker_y = [None] * len(peak_rts)
+            
+            if best_peak:
+                # Find the index of the best peak
+                for i, p in enumerate(loader.deconv_peaks):
+                    if p['Peak_ID'] == highlight_peak_id:
+                        hl_marker_x[i] = peak_rts[i]
+                        hl_marker_y[i] = peak_ints[i]
+                        break
+            
+            fig_tic.add_trace(go.Scattergl(
+                x=hl_marker_x,
+                y=hl_marker_y,
+                mode='markers',
+                marker=dict(symbol='triangle-down', size=18, color='#FF00FF', line=dict(color='black', width=1)), 
+                name='Selected Peak',
+                hoverinfo='skip',
+                uid="deconv_peak_selected"
+            ))
+            
+            # Overlay selected peak profile - NO PADDING NEEDED (double rerun was the real bug)
+            if best_peak:
+                # Find the non-zero boundaries of the peak profile
+                nz_indices = np.where(best_peak['Profile'] > 0)[0]
+                if len(nz_indices) > 0:
+                    # Pad by 1 scan index on both sides to prevent invisible 0-width rects for sharp peaks
+                    start_idx = max(0, nz_indices[0] - 1)
+                    end_idx = min(len(rt_display), nz_indices[-1] + 2)
+                    
+                    curve_x = list(rt_display[start_idx:end_idx])
+                    curve_y = list(best_peak['Profile'][start_idx:end_idx])
+                    
+                    # Explicitly close the polygon for Scattergl WebGL fill engine
+                    if len(curve_x) > 0:
+                        hl_x = curve_x + [curve_x[-1], curve_x[0], curve_x[0]]
+                        hl_y = curve_y + [0, 0, curve_y[0]]
+                    else:
+                        hl_x = [None]
+                        hl_y = [None]
+                        
+                    hl_name = f"Component ({best_peak['Peak_ID']})"
+                else:
+                    hl_x = [None]
+                    hl_y = [None]
+                    hl_name = "Component (None)"
+                    curve_x = []
+                    curve_y = []
+            else:
+                hl_x = [None]
+                hl_y = [None]
+                hl_name = "Component (None)"
+                curve_x = []
+                curve_y = []
+                    
+            fig_tic.add_trace(go.Scattergl(
+                x=hl_x,
+                y=hl_y,
+                mode='lines',
+                fill='toself',
+                name=hl_name,
+                line=dict(color='#FF00FF', width=2), # Magenta fill
+                fillcolor='rgba(255, 0, 255, 0.3)',
+                uid="peak_profile_highlight"
+            ))
+        
+
         # Set layout for interactivity
         fig_tic.update_layout(
             paper_bgcolor=theme['paper_bg'],
@@ -730,13 +1033,13 @@ with col_main:
                 spikethickness=1,
                 gridcolor=theme['grid_color'],
                 zerolinecolor=theme['grid_color'],
-                uirevision=True # Keep zoom
+                uirevision=st.session_state.get('file_name', 'constant')
             ),
             yaxis=dict(
                 title="Total Intensity (Avg)", 
                 gridcolor=theme['grid_color'],
                 zerolinecolor=theme['grid_color'],
-                uirevision=True
+                uirevision=st.session_state.get('file_name', 'constant')
             ),
             margin=dict(l=0, r=0, t=30, b=0),
             height=250,
@@ -744,30 +1047,17 @@ with col_main:
             clickmode='event', 
             dragmode='zoom',
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
-            uirevision=True, # Preserves zoom on rerun
+            uirevision=st.session_state.get('file_name', 'constant'), # Preserves zoom on rerun reliably
         )
         
         # Use on_select="rerun" to capture click events
-        event = st.plotly_chart(
+        st.plotly_chart(
             fig_tic, 
             use_container_width=True, 
             on_select="rerun", 
-            selection_mode="points", 
             key="tic_chart",
             config={'scrollZoom': True, 'displayModeBar': True}
         )
-        
-        # Handle Selection Event
-        if event and "selection" in event and event["selection"]["points"]:
-            clicked_point = event["selection"]["points"][0]
-            clicked_rt = clicked_point["x"]
-            
-            # Determine scan index in Primary file
-            idx = (np.abs(rt - clicked_rt)).argmin()
-            
-            if idx != st.session_state['selected_scan_idx']:
-                 st.session_state['selected_scan_idx'] = int(idx)
-                 st.rerun()
     
         
         # Calculate RI for current scan
@@ -784,7 +1074,6 @@ with col_main:
                 0, 
                 len(rt)-1, 
                 key="slider_scan_idx", 
-                value=st.session_state['selected_scan_idx'],
                 label_visibility="collapsed"
             )
         with col2:
@@ -803,9 +1092,11 @@ with col_main:
         if ri_val is not None:
             header_text += f"; RI = {ri_val:.0f}"
             
-        st.subheader(header_text)
+        col_ms, col_list = st.columns([7, 3])
         
-        fig_ms = go.Figure()
+        with col_ms:
+            st.subheader(header_text)
+            fig_ms = go.Figure()
     
         # Function to Process and Add Trace
         def add_spectrum_trace(loader_obj, scan_idx, color, name, show_legend=True):
@@ -855,6 +1146,28 @@ with col_main:
         # Add Primary Spectrum
         add_spectrum_trace(loader, current_scan_idx, theme['primary_line'], st.session_state['file_name'])
         
+        # Add Deconvoluted Spectrum if the selected scan is a peak
+        if hasattr(loader, 'deconv_peaks') and loader.deconv_peaks:
+            for peak in loader.deconv_peaks:
+                if peak['Scan_Index'] == current_scan_idx:
+                    # Need to add peak['Spectrum'] trace manually since it's not in a loader obj
+                    mask_s = loader.mz_axis >= 39.0
+                    mz_s = loader.mz_axis[mask_s]
+                    intensity_s = peak['Spectrum'][mask_s]
+                    
+                    if len(mz_s) > 0 and np.max(intensity_s) > 0:
+                        rel_int_s = intensity_s / np.max(intensity_s) * 100
+                        fig_ms.add_trace(go.Bar(
+                            x=mz_s, 
+                            y=rel_int_s, 
+                            name=f"{peak['Peak_ID']} (Deconvoluted)", 
+                            marker_color=theme['accent_color'],
+                            width=0.4, 
+                            opacity=0.6,
+                            hovertext=[f"m/z: {m:.1f}<br>Rel: {r:.1f}%" for m, r in zip(mz_s, rel_int_s)]
+                        ))
+                    break # Only one max per scan index usually
+
         # Add Compare Spectrum (if exists)
         if loader_compare:
             # Find closest scan in secondary file based on RT
@@ -885,8 +1198,60 @@ with col_main:
             barmode='overlay', # Overlay bars
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
         )
-        # Use on_select="ignore" for consistent behavior or just default
-        st.plotly_chart(fig_ms, use_container_width=True, key="ms_chart")
+        
+        # FIX: Ensure col_ms implicitly renders the chart inside its block
+        with col_ms:
+            st.plotly_chart(fig_ms, use_container_width=True, key="ms_chart")
+        
+        with col_list:
+            st.markdown("#### Identified Components")
+            if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
+                # Prepare dataframe for selection
+                df_display = loader.deconv_df.copy()
+                df_display['RT (min)'] = df_display['RT'] / 60.0
+                if st.session_state['ri_markers']:
+                    df_display['RI'] = df_display['RT (min)'].apply(
+                        lambda x: calculate_retention_index(x, st.session_state['ri_markers'])
+                    )
+                else:
+                    df_display['RI'] = np.nan
+                    
+                df_viz = df_display[['Peak_ID', 'RT (min)', 'RI']].copy()
+                # Round for clean display
+                df_viz['RT (min)'] = df_viz['RT (min)'].round(2)
+                df_viz['RI'] = df_viz['RI'].round(0)
+
+                # Explicitly disable column editing just in case
+                col_config = {
+                    col: st.column_config.Column(disabled=True) 
+                    for col in df_viz.columns
+                }
+
+                # Pandas Styler for alternating row colors based on theme
+                def highlight_rows(x):
+                    df_colors = pd.DataFrame('', index=x.index, columns=x.columns)
+                    # Use index position for alternating colors
+                    for i in range(len(x)):
+                        # Check if df_viz has an integer index or original index
+                        # Alternate theme shades to blend smoothly with background
+                        bg = theme['secondary_bg_color'] if i % 2 == 0 else theme['bg_color']
+                        df_colors.iloc[i] = f"background-color: {bg}; color: {theme['text_color']}"
+                    return df_colors
+                
+                styled_df = df_viz.style.apply(highlight_rows, axis=None)
+
+                st.dataframe(
+                    styled_df,
+                    use_container_width=True,
+                    height=280, # Match height to mass spectrum panel
+                    hide_index=True,
+                    on_select="rerun",
+                    selection_mode="single-row",
+                    column_config=col_config,
+                    key="components_df"
+                )
+            else:
+                st.info("No components deconvoluted yet.")
 
     else:
         st.info("Please upload a CDF file to begin.")

@@ -1,24 +1,32 @@
 IDENTIFICATION module
 
 * Parse MSPs; include RIs where possible
+* Module to convert InChIKey to CAS
+- Extract 
+Name
+CAS 
+Formula
+InChIKey
+
 
 * Cosine similarity module
 
 * RI penalty module
-- nistchempy to get RIs for the column
+- nistchempy to get RIs for the column 
+- Penalize based on RT
 
-* Bayesian scoring module
+Filter kingdom
     - Download NPBS Atlas
     -Write module
 
 Write full module incorporating all
+- Produce list
+- fitler RI
+- Filter kingdom
+- Consencus + other optioins
 
-Settings:
-- Column used (for RI)
--organ
--Heavy ion bias
--RI penalty
--Bayesian scoring - USE or NOT USE
-- if use: priors for kigdom, organ, sample type
 
-*
+
+BATCH
+Alignmnent - don't forget
+quantification?

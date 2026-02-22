@@ -939,84 +939,50 @@ with col_main:
             highlight_peak_id = best_peak['Peak_ID'] if best_peak else None
 
             # Base Unselected Peaks (Static structural trace to prevent Plotly WebGL zoom drop)
+            marker_colors = ['green'] * len(loader.deconv_peaks)
+            if best_peak:
+                 for i, p in enumerate(loader.deconv_peaks):
+                      if p['Peak_ID'] == highlight_peak_id:
+                           marker_colors[i] = '#FF00FF'
+                           break
+
             fig_tic.add_trace(go.Scattergl(
                 x=peak_rts,
                 y=peak_ints,
                 mode='markers',
-                marker=dict(symbol='triangle-down', size=12, color='#00FF00', line=dict(color='black', width=1)), 
+                marker=dict(symbol='triangle-down', size=15, color=marker_colors, line=dict(color='black', width=1)), 
                 name='Deconvoluted Peaks',
                 hovertext=peak_texts,
                 hoverinfo='text+x',
                 uid="deconv_peaks_base"
             ))
             
-            # Selected Peak Highlight Overlay (Padded to maintain structure)
-            hl_marker_x = [None] * len(peak_rts)
-            hl_marker_y = [None] * len(peak_rts)
+            # Create a constant length array matching the primary trace length exactly
+            hl_y = np.zeros(len(rt_display))
+            hl_name = "Selected Component (None)"
             
             if best_peak:
-                # Find the index of the best peak
-                for i, p in enumerate(loader.deconv_peaks):
-                    if p['Peak_ID'] == highlight_peak_id:
-                        hl_marker_x[i] = peak_rts[i]
-                        hl_marker_y[i] = peak_ints[i]
-                        break
-            
-            fig_tic.add_trace(go.Scattergl(
-                x=hl_marker_x,
-                y=hl_marker_y,
-                mode='markers',
-                marker=dict(symbol='triangle-down', size=18, color='#FF00FF', line=dict(color='black', width=1)), 
-                name='Selected Peak',
-                hoverinfo='skip',
-                uid="deconv_peak_selected"
-            ))
-            
-            # Overlay selected peak profile - NO PADDING NEEDED (double rerun was the real bug)
-            if best_peak:
-                # Find the non-zero boundaries of the peak profile
                 nz_indices = np.where(best_peak['Profile'] > 0)[0]
                 if len(nz_indices) > 0:
-                    # Pad by 1 scan index on both sides to prevent invisible 0-width rects for sharp peaks
                     start_idx = max(0, nz_indices[0] - 1)
                     end_idx = min(len(rt_display), nz_indices[-1] + 2)
-                    
-                    curve_x = list(rt_display[start_idx:end_idx])
-                    curve_y = list(best_peak['Profile'][start_idx:end_idx])
-                    
-                    # Explicitly close the polygon for Scattergl WebGL fill engine
-                    if len(curve_x) > 0:
-                        hl_x = curve_x + [curve_x[-1], curve_x[0], curve_x[0]]
-                        hl_y = curve_y + [0, 0, curve_y[0]]
-                    else:
-                        hl_x = [None]
-                        hl_y = [None]
-                        
+                    hl_y[start_idx:end_idx] = best_peak['Profile'][start_idx:end_idx]
                     hl_name = f"Component ({best_peak['Peak_ID']})"
-                else:
-                    hl_x = [None]
-                    hl_y = [None]
-                    hl_name = "Component (None)"
-                    curve_x = []
-                    curve_y = []
-            else:
-                hl_x = [None]
-                hl_y = [None]
-                hl_name = "Component (None)"
-                curve_x = []
-                curve_y = []
-                    
+
+            # Explicitly close the polygon bounds on the zero baseline
+            hl_x_poly = list(rt_display) + [rt_display[-1], rt_display[0], rt_display[0]]
+            hl_y_poly = list(hl_y) + [0, 0, 0]
+
             fig_tic.add_trace(go.Scattergl(
-                x=hl_x,
-                y=hl_y,
+                x=hl_x_poly,
+                y=hl_y_poly,
                 mode='lines',
                 fill='toself',
                 name=hl_name,
-                line=dict(color='#FF00FF', width=2), # Magenta fill
+                line=dict(color='rgba(0, 0, 0, 0)', width=0), 
                 fillcolor='rgba(255, 0, 255, 0.3)',
                 uid="peak_profile_highlight"
             ))
-        
 
         # Set layout for interactivity
         fig_tic.update_layout(
@@ -1204,8 +1170,10 @@ with col_main:
             st.plotly_chart(fig_ms, use_container_width=True, key="ms_chart")
         
         with col_list:
-            st.markdown("#### Identified Components")
             if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
+                n_components = len(loader.deconv_df)
+                st.markdown(f"#### Identified Components ({n_components})")
+                
                 # Prepare dataframe for selection
                 df_display = loader.deconv_df.copy()
                 df_display['RT (min)'] = df_display['RT'] / 60.0
@@ -1217,40 +1185,51 @@ with col_main:
                     df_display['RI'] = np.nan
                     
                 df_viz = df_display[['Peak_ID', 'RT (min)', 'RI']].copy()
-                # Round for clean display
-                df_viz['RT (min)'] = df_viz['RT (min)'].round(2)
-                df_viz['RI'] = df_viz['RI'].round(0)
-
-                # Explicitly disable column editing just in case
+                
+                # Format using column_config to ensure hiding decimals as requested
                 col_config = {
-                    col: st.column_config.Column(disabled=True) 
-                    for col in df_viz.columns
+                    "Peak_ID": st.column_config.Column("Peak_ID", disabled=True),
+                    "RT (min)": st.column_config.NumberColumn("RT (min)", format="%.2f", disabled=True),
+                    "RI": st.column_config.NumberColumn("RI", format="%d", disabled=True),
                 }
 
                 # Pandas Styler for alternating row colors based on theme
                 def highlight_rows(x):
                     df_colors = pd.DataFrame('', index=x.index, columns=x.columns)
                     # Use index position for alternating colors
+                    bg_col = theme['bg_color']
+                    blend_col = "rgba(100, 150, 255, 0.08)"
                     for i in range(len(x)):
-                        # Check if df_viz has an integer index or original index
-                        # Alternate theme shades to blend smoothly with background
-                        bg = theme['secondary_bg_color'] if i % 2 == 0 else theme['bg_color']
-                        df_colors.iloc[i] = f"background-color: {bg}; color: {theme['text_color']}"
+                        if i % 2 == 0:
+                            # Subtle bluish overlay for alternating rows
+                            css = f"background-color: {bg_col}; background-image: linear-gradient({blend_col}, {blend_col}); color: {theme['text_color']}; border: none;"
+                        else:
+                            # Base
+                            css = f"background-color: {bg_col}; color: {theme['text_color']}; border: none;"
+                        df_colors.iloc[i] = css
                     return df_colors
                 
-                styled_df = df_viz.style.apply(highlight_rows, axis=None)
+                # Apply header styling
+                header_props = [
+                    ('background-color', theme['secondary_bg_color']),
+                    ('color', theme['accent_color']),
+                    ('font-weight', 'bold'),
+                    ('font-size', '1.1em'),
+                    ('border-bottom', f"2px solid {theme['accent_color']}")
+                ]
+                
+                styled_df = df_viz.style.apply(highlight_rows, axis=None).set_table_styles([{'selector': 'th', 'props': header_props}, {'selector': 'td', 'props': [('border', 'none')]}])
 
                 st.dataframe(
                     styled_df,
                     use_container_width=True,
-                    height=280, # Match height to mass spectrum panel
+                    height=210, # Match height to mass spectrum panel, slightly shorter
                     hide_index=True,
-                    on_select="rerun",
-                    selection_mode="single-row",
                     column_config=col_config,
                     key="components_df"
                 )
             else:
+                st.markdown("#### Identified Components")
                 st.info("No components deconvoluted yet.")
 
     else:

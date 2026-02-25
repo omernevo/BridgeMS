@@ -1,6 +1,7 @@
 import numpy as np
 import pandas as pd
 from scipy.signal import find_peaks, peak_widths
+from scipy.ndimage import median_filter
 from pymcr.mcr import McrAR
 from pymcr.regressors import OLS
 from pymcr.constraints import ConstraintNonneg, Constraint, ConstraintNorm
@@ -36,37 +37,53 @@ class ConstraintUnimod(Constraint):
             A[:, j] = profile
         return A
 
-def estimate_baseline_noise(tic, window_size=20):
+def estimate_baseline_noise(tic, window_size=50):
     """
-    Calculates the bottom-up baseline threshold.
-    Finds the lowest variance windows (quietest 10%) of the TIC 
-    and calculates Mean + 3*Sigma of those quiet zones.
+    Calculates the bottom-up baseline threshold using Median Absolute Deviation (MAD).
+    This is highly robust to outliers (peaks) and finds the true baseline noise floor
+    even in crowded chromatograms.
     """
     n_scans = len(tic)
     if n_scans < window_size * 2:
         return np.mean(tic) + 3 * np.std(tic)
         
-    variances = []
-    for i in range(n_scans - window_size + 1):
-        window = tic[i:i+window_size]
-        variances.append(np.var(window))
+    # 1. Break TIC into non-overlapping chunks to avoid correlation
+    n_chunks = n_scans // window_size
+    chunks = np.array_split(tic[:n_chunks*window_size], n_chunks)
+    
+    # 2. Calculate the median of each chunk
+    chunk_medians = np.array([np.median(chunk) for chunk in chunks])
+    
+    # 3. Find the baseline chunks (the lowest 25% of medians)
+    # Using 25% ensures we get enough baseline even in crowded runs, without catching peaks
+    p25 = np.percentile(chunk_medians, 25)
+    baseline_chunks = [c for c, m in zip(chunks, chunk_medians) if m <= p25]
+    
+    if not baseline_chunks:
+        # Fallback if somehow empty
+        baseline_chunks = chunks
         
-    variances = np.array(variances)
+    # 4. Flatten the baseline chunks into one array
+    baseline_signal = np.concatenate(baseline_chunks)
     
-    # Find the quietest 10% of windows
-    sort_idx = np.argsort(variances)
-    n_quiet = max(1, int(len(variances) * 0.10))
-    quiet_idx = sort_idx[:n_quiet]
+    # 5. Calculate robust statistics on the pure baseline
+    # Median is robust against rogue spikes
+    b_med = np.median(baseline_signal)
     
-    # Pool points from quiet windows
-    quiet_points = []
-    for idx in quiet_idx:
-        quiet_points.extend(tic[idx:idx+window_size])
+    # Median Absolute Deviation (MAD) is a robust estimator of standard deviation
+    # Standard deviation = 1.4826 * MAD
+    mad = np.median(np.abs(baseline_signal - b_med))
+    b_std = 1.4826 * mad
+    
+    # 6. Set threshold at Baseline Median + (X * Baseline StdDev)
+    # 5 Sigma is a standard chemometric threshold for "Signal vs Noise"
+    threshold = b_med + (5 * b_std)
+    
+    # Sanity check: ensure threshold isn't pathologically low (e.g. 0) or insanely high
+    if threshold <= 0:
+        threshold = np.mean(tic) + 3 * np.std(tic) # Fallback to naive stats
         
-    quiet_mean = np.mean(quiet_points)
-    quiet_std = np.std(quiet_points)
-    
-    return quiet_mean + 3 * quiet_std
+    return threshold
 
 class Deconvoluter:
     def __init__(self, data_matrix, retention_times, mz_axis):
@@ -102,7 +119,7 @@ class Deconvoluter:
             
             # We want to find internal shoulders or valleys by tracking the 2D SVD rank
             rois = []
-            window_size = 15
+            window_size = 5
             for s, e in zip(starts, ends):
                 block_len = e - s
                 
@@ -114,7 +131,7 @@ class Deconvoluter:
                      for i in range(s, e):
                          half_win = window_size // 2
                          win_start = max(s, i - half_win)
-                         win_end = min(e, i + half_win+1)
+                         win_end = min(e, i + half_win + 1)
                          d_win = self.data_matrix[win_start:win_end, :]
                          
                          if d_win.shape[0] < 3:
@@ -125,6 +142,9 @@ class Deconvoluter:
                              ranks.append(rank)
                              
                      ranks = np.array(ranks)
+                     
+                     # Smooth rank fluctuations to prevent 1-scan artifact splits from static noise
+                     ranks = median_filter(ranks, size=3)
                      
                      # A "jump" or drop in rank indicates a new component or exiting component
                      rank_changes = np.where(np.diff(ranks) != 0)[0]
@@ -282,7 +302,7 @@ class Deconvoluter:
             print(f"MCR-ALS Optimization failed: {e}")
             return None, None
 
-    def deconvolute(self, variance_threshold=10.0, noise_offset=1.0, minimum_area_threshold=100.0, baseline_threshold=0.0, window_expansion=5, segmentation_method='threshold'):
+    def deconvolute(self, variance_threshold=1.0, noise_offset=1.0, minimum_area_threshold=100.0, baseline_threshold=0.0, window_expansion=5, segmentation_method='threshold'):
         """
         Executes the full deconvolution pipeline on all segments.
         Returns a pandas DataFrame of results and populates self.peaks.

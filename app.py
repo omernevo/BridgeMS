@@ -343,8 +343,6 @@ if 'pp_show_original' not in st.session_state:
     st.session_state['pp_show_original'] = False
 
 # Deconvolution defaults
-if 'deconv_variance_threshold' not in st.session_state:
-    st.session_state['deconv_variance_threshold'] = 1.0
 if 'deconv_noise_offset' not in st.session_state:
     st.session_state['deconv_noise_offset'] = 1.0
 if 'deconv_min_area' not in st.session_state:
@@ -408,7 +406,6 @@ def run_pipeline(loader_key=None):
             if hasattr(l, 'compressed_matrix') and l.compressed_matrix is not None:
                 dec = Deconvoluter(l.compressed_matrix, l.retention_times, l.mz_axis)
                 peaks, df = dec.deconvolute(
-                    variance_threshold=st.session_state['deconv_variance_threshold'],
                     noise_offset=st.session_state['deconv_noise_offset'],
                     minimum_area_threshold=st.session_state['deconv_min_area'],
                     baseline_threshold=st.session_state['deconv_baseline_threshold'],
@@ -546,8 +543,9 @@ with st.sidebar:
                     
                     # Auto-calculate baseline noise threshold
                     from deconvolution import estimate_baseline_noise
+                    rt, tic = loader.get_tic()
                     auto_thresh = estimate_baseline_noise(tic)
-                    st.session_state['deconv_baseline_threshold'] = float(auto_thresh)
+                    st.session_state['deconv_baseline_threshold'] = float(max(0.0, min(auto_thresh, np.max(tic) * 0.5)))
                 except Exception as e:
                     st.error(f"Error calculating max RT and baseline: {e}") 
                     
@@ -721,14 +719,6 @@ with col_analysis:
             )
         
     with st.expander("Deconvolution"):
-        st.number_input(
-            "Variance Threshold (%)", 
-            min_value=0.1, 
-            step=0.1,
-            key='deconv_variance_threshold',
-            on_change=run_pipeline,
-            help="Minimum variance explained by a singular value to be considered a pure component."
-        )
         st.number_input(
             "Noise Offset (SIMPLISMA)", 
             min_value=0.1, 

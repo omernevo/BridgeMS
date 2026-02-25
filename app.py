@@ -348,13 +348,11 @@ if 'deconv_variance_threshold' not in st.session_state:
 if 'deconv_noise_offset' not in st.session_state:
     st.session_state['deconv_noise_offset'] = 1.0
 if 'deconv_min_area' not in st.session_state:
-    st.session_state['deconv_min_area'] = 100000.0
+    st.session_state['deconv_min_area'] = 0.0
 if 'deconv_baseline_threshold' not in st.session_state:
     st.session_state['deconv_baseline_threshold'] = 0.0
 if 'deconv_window_expansion' not in st.session_state:
     st.session_state['deconv_window_expansion'] = 3
-if 'deconv_segmentation_method' not in st.session_state:
-    st.session_state['deconv_segmentation_method'] = 'Threshold'
 
 # Identification defaults
 if 'id_column' not in st.session_state:
@@ -412,8 +410,7 @@ def run_pipeline(loader_key=None):
                     noise_offset=st.session_state['deconv_noise_offset'],
                     minimum_area_threshold=st.session_state['deconv_min_area'],
                     baseline_threshold=st.session_state['deconv_baseline_threshold'],
-                    window_expansion=st.session_state['deconv_window_expansion'],
-                    segmentation_method=st.session_state['deconv_segmentation_method'].lower()
+                    window_expansion=st.session_state['deconv_window_expansion']
                 )
                 l.deconv_peaks = peaks
                 l.deconv_df = df
@@ -671,6 +668,50 @@ with col_analysis:
         )
 
         
+    with st.expander("Deconvolution"):
+        st.number_input(
+            "Baseline Threshold (Auto-Optimized)", 
+            min_value=0.0, 
+            step=100.0,
+            value=st.session_state['deconv_baseline_threshold'],
+            key='deconv_baseline_threshold',
+            on_change=run_pipeline,
+            help="Absolute intensity threshold for finding regions of interest. Auto-calculated from baseline noise."
+        )
+        st.number_input(
+            "Window Expansion (scans)", 
+            min_value=1, 
+            step=1,
+            key='deconv_window_expansion',
+            on_change=run_pipeline,
+            help="Number of scans to expand detected peaks left and right before merging ROIs. Lower allows isolating smaller peaks."
+        )
+        st.number_input(
+            "Variance Threshold (%)", 
+            min_value=0.1, 
+            step=0.1,
+            value=st.session_state.get('deconv_variance_threshold', 5.0),
+            key='deconv_variance_threshold',
+            on_change=run_pipeline,
+            help="Minimum variance explained by a singular value to be considered a pure component. Higher values (>3.0) stop noise from shattering peaks."
+        )
+        st.number_input(
+            "Noise Offset (SIMPLISMA)", 
+            min_value=0.1, 
+            step=0.1,
+            key='deconv_noise_offset',
+            on_change=run_pipeline,
+            help="Noise offset to prevent baseline noise from being selected as pure variables."
+        )
+        st.number_input(
+            "Minimum Peak Area", 
+            min_value=0.0, 
+            step=10000.0,
+            key='deconv_min_area',
+            on_change=run_pipeline,
+            help="Discard resolved components with an integrated area below this value."
+        )
+
     with st.expander("Identification"):
         # Forward and Reverse scores on the same line
         c_fwd, c_rev = st.columns(2)
@@ -720,58 +761,6 @@ with col_analysis:
                 index=["plant", "animal", "fungi", "bacteria/archaea"].index(st.session_state['id_kingdom']),
                 help="Select the biological kingdom to filter candidates."
             )
-        
-    with st.expander("Deconvolution"):
-        st.number_input(
-            "Variance Threshold (%)", 
-            min_value=0.1, 
-            step=0.1,
-            value=st.session_state.get('deconv_variance_threshold', 5.0),
-            key='deconv_variance_threshold',
-            on_change=run_pipeline,
-            help="Minimum variance explained by a singular value to be considered a pure component. Higher values (>3.0) stop noise from shattering peaks."
-        )
-        st.number_input(
-            "Noise Offset (SIMPLISMA)", 
-            min_value=0.1, 
-            step=0.1,
-            key='deconv_noise_offset',
-            on_change=run_pipeline,
-            help="Noise offset to prevent baseline noise from being selected as pure variables."
-        )
-        st.selectbox(
-            "Segmentation Method",
-            ["Threshold", "Topological"],
-            index=["Threshold", "Topological"].index(st.session_state.get('deconv_segmentation_method', 'Threshold')),
-            key='deconv_segmentation_method',
-            on_change=run_pipeline,
-            help="Method for grouping regions of interest. Threshold catches overlapping peaks based on pure intensity. Topological strictly follows peak curves."
-        )
-        st.number_input(
-            "Baseline Threshold (Auto-Optimized)", 
-            min_value=0.0, 
-            step=100.0,
-            value=st.session_state['deconv_baseline_threshold'],
-            key='deconv_baseline_threshold',
-            on_change=run_pipeline,
-            help="Absolute intensity threshold for finding regions of interest. Auto-calculated from baseline noise."
-        )
-        st.number_input(
-            "Window Expansion (scans)", 
-            min_value=1, 
-            step=1,
-            key='deconv_window_expansion',
-            on_change=run_pipeline,
-            help="Number of scans to expand detected peaks left and right before merging ROIs. Lower allows isolating smaller peaks."
-        )
-        st.number_input(
-            "Minimum Peak Area", 
-            min_value=0.0, 
-            step=10000.0,
-            key='deconv_min_area',
-            on_change=run_pipeline,
-            help="Discard resolved components with an integrated area below this value."
-        )
 
     with st.expander("Batch analysis"):
         st.write("Placeholder")

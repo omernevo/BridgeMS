@@ -647,7 +647,7 @@ with col_analysis:
             value=st.session_state['pp_bleed_peak_size'],
             step=1,
             on_change=run_pipeline,
-            help="Corrects baseline drift by subtracting local minimums. Window size ≈ peak width."
+            help="Sets the maximum protected peak width. Must be wider than the broadest peak in your chromatogram to prevent baseline subtraction from eroding the peak. Increase the number if a single large peak is artificially segmented (TIC appears double-humped even if m/z is the same)."
         )
         
         st.session_state['pp_spectral_cleaning'] = st.number_input(

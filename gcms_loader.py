@@ -302,9 +302,19 @@ class GCMSLoader:
         print(f"Applying Column Bleed Correction (window={window_size})...")
         
         try:
-            # Calculate baseline using minimum filter along time axis (axis=0)
-            # matrix is (n_scans, n_mz)
-            baseline = minimum_filter1d(self.compressed_matrix, size=int(window_size), axis=0, mode='nearest')
+            # Calculate baseline using a minimum filter, but specifically protected from gouging
+            # into peaks by following it with a maximum filter (morphological opening/erosion-dilation).
+            # This creates a "rolling minimum floor" that doesn't plunge back up the sides of peaks
+            # as aggressively as a raw minimum filter.
+            from scipy.ndimage import minimum_filter1d, maximum_filter1d
+            
+            # 1. Minimum filter to find local minimums (tends to widen valleys)
+            local_min = minimum_filter1d(self.compressed_matrix, size=int(window_size), axis=0, mode='nearest')
+            
+            # 2. Maximum filter to restore the baseline width without climbing back up the peak
+            # We use the same window size. This effectively forms a Morphological Opening 
+            # (erosion followed by dilation) which estimates a smooth, non-gouging baseline.
+            baseline = maximum_filter1d(local_min, size=int(window_size), axis=0, mode='nearest')
             
             # Subtract baseline
             corrected_matrix = self.compressed_matrix - baseline

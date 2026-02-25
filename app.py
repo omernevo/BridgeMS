@@ -343,6 +343,8 @@ if 'pp_show_original' not in st.session_state:
     st.session_state['pp_show_original'] = False
 
 # Deconvolution defaults
+if 'deconv_variance_threshold' not in st.session_state:
+    st.session_state['deconv_variance_threshold'] = 5.0
 if 'deconv_noise_offset' not in st.session_state:
     st.session_state['deconv_noise_offset'] = 1.0
 if 'deconv_min_area' not in st.session_state:
@@ -350,7 +352,7 @@ if 'deconv_min_area' not in st.session_state:
 if 'deconv_baseline_threshold' not in st.session_state:
     st.session_state['deconv_baseline_threshold'] = 0.0
 if 'deconv_window_expansion' not in st.session_state:
-    st.session_state['deconv_window_expansion'] = 5
+    st.session_state['deconv_window_expansion'] = 3
 if 'deconv_segmentation_method' not in st.session_state:
     st.session_state['deconv_segmentation_method'] = 'Threshold'
 
@@ -406,6 +408,7 @@ def run_pipeline(loader_key=None):
             if hasattr(l, 'compressed_matrix') and l.compressed_matrix is not None:
                 dec = Deconvoluter(l.compressed_matrix, l.retention_times, l.mz_axis)
                 peaks, df = dec.deconvolute(
+                    variance_threshold=st.session_state['deconv_variance_threshold'],
                     noise_offset=st.session_state['deconv_noise_offset'],
                     minimum_area_threshold=st.session_state['deconv_min_area'],
                     baseline_threshold=st.session_state['deconv_baseline_threshold'],
@@ -719,6 +722,15 @@ with col_analysis:
             )
         
     with st.expander("Deconvolution"):
+        st.number_input(
+            "Variance Threshold (%)", 
+            min_value=0.1, 
+            step=0.1,
+            value=st.session_state.get('deconv_variance_threshold', 5.0),
+            key='deconv_variance_threshold',
+            on_change=run_pipeline,
+            help="Minimum variance explained by a singular value to be considered a pure component. Higher values (>3.0) stop noise from shattering peaks."
+        )
         st.number_input(
             "Noise Offset (SIMPLISMA)", 
             min_value=0.1, 

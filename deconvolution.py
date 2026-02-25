@@ -117,10 +117,29 @@ class Deconvoluter:
             starts = np.where(diff == 1)[0]
             ends = np.where(diff == -1)[0]
             
-            # We want to find internal shoulders or valleys by tracking the 2D SVD rank
+            # 1. Generate Raw Islands, Apply Padding, and Merge Overlaps
+            raw_rois = []
+            for s, e in zip(starts, ends):
+                start = max(0, int(s) - int(window_expansion))
+                end = min(self.n_scans, int(e) + int(window_expansion))
+                if end > start:
+                    raw_rois.append([start, end])
+            
+            if not raw_rois:
+                return []
+                
+            merged_rois = [raw_rois[0]]
+            for current_start, current_end in raw_rois[1:]:
+                last_start, last_end = merged_rois[-1]
+                if current_start <= last_end:  # Overlap found
+                    merged_rois[-1] = [last_start, max(last_end, current_end)]
+                else:
+                    merged_rois.append([current_start, current_end])
+
+            # 2. True Hybrid Split on the Mega-Blocks
             rois = []
             window_size = 5
-            for s, e in zip(starts, ends):
+            for s, e in merged_rois:
                 block_len = e - s
                 
                 # Minimum length to run EFA is 3 points
@@ -138,7 +157,7 @@ class Deconvoluter:
                              ranks.append(1)
                          else:
                              # SVD rank estimation on the 2D window
-                             rank = self.estimate_rank(d_win, variance_threshold)
+                             rank = self.estimate_rank(d_win, variance_threshold, baseline_threshold)
                              ranks.append(rank)
                              
                      ranks = np.array(ranks)
@@ -146,40 +165,56 @@ class Deconvoluter:
                      # Smooth rank fluctuations to prevent 1-scan artifact splits from static noise
                      ranks = median_filter(ranks, size=3)
                      
-                     # A "jump" or drop in rank indicates a new component or exiting component
+                     # 1. Chemical Split Points (SVD Rank Jumps)
                      rank_changes = np.where(np.diff(ranks) != 0)[0]
-                     
                      if len(rank_changes) > 0:
                          # Offset by 's' to get global indices, +1 because diff shifted by 1
-                         global_changes = rank_changes + s + 1
+                         svd_splits = rank_changes + s + 1
+                     else:
+                         svd_splits = np.array([], dtype=int)
                          
-                         # Construct sub-blocks
+                     # 2. Topological Split Points (1D Valley Finding)
+                     block_tic = self.tic[s:e]
+                     valleys, _ = find_peaks(-block_tic, prominence=threshold)
+                     if len(valleys) > 0:
+                         topo_splits = valleys + s
+                     else:
+                         topo_splits = np.array([], dtype=int)
+                         
+                     # 3. Merge and Deduplicate Split Points
+                     all_splits = np.sort(np.concatenate([svd_splits, topo_splits]))
+                     
+                     if len(all_splits) > 0:
+                         final_splits = []
+                         current_split = all_splits[0]
+                         merge_tolerance = 3 # Avoid double-cutting identical features
+                         
+                         for split in all_splits[1:]:
+                             if split - current_split <= merge_tolerance:
+                                 # Average them and merge
+                                 current_split = (current_split + split) // 2
+                             else:
+                                 final_splits.append(int(current_split))
+                                 current_split = split
+                         final_splits.append(int(current_split))
+                         
+                         # 4. Construct Sub-Blocks WITHOUT additional padding 
+                         # (Mega-Block is already padded)
                          current_start = s
-                         for c in global_changes:
-                             # Add a sub-block from current_start to c
-                             # Left side gets expansion if it's the very beginning of the major block
-                             # Right side (the internal split) gets NO expansion to prevent overlapping
-                             start = max(0, int(current_start) - (int(window_expansion) if current_start == s else 0))
+                         for c in final_splits:
                              end = int(c)
-                             if end > start:
-                                 rois.append([start, end])
+                             if end > current_start:
+                                 rois.append([current_start, end])
                              current_start = c 
                          
-                         # Add the final sub-block
-                         # Left side (the internal split) gets NO expansion
-                         # Right side gets expansion because it's the end of the major block
-                         start = int(current_start)
-                         end = min(self.n_scans, int(e) + int(window_expansion))
-                         if end > start:
-                             rois.append([start, end])
+                         end = int(e)
+                         if end > current_start:
+                             rois.append([current_start, end])
                              
                          continue # Skip the default single-block append below
                      
-                # If no rank changes found (or block too small), just use the whole block
-                start = max(0, int(s) - int(window_expansion))
-                end = min(self.n_scans, int(e) + int(window_expansion))
-                if end > start:  # Valid ROI
-                    rois.append([start, end])
+                # If no splits found, use the whole padded Mega-Block
+                rois.append([s, e])
                 
         else: # topological / find_peaks
             prominence = baseline_threshold
@@ -210,23 +245,48 @@ class Deconvoluter:
                 
         return merged_rois
 
-    def estimate_rank(self, roi_matrix, variance_threshold):
+    def estimate_rank(self, roi_matrix, variance_threshold, baseline_threshold=0.0):
         """
         Determines the number of underlying chemical components (K) using SVD.
+        Prevents noise-shattering by enforcing both a relative variance threshold
+        and an absolute baseline intensity threshold.
         """
         if roi_matrix.shape[0] < 2:
             return 1
             
         # Perform SVD
-        # Centralizing the matrix is optional for rank estimation, but typically we do SVD on raw D
         U, S, Vt = np.linalg.svd(roi_matrix, full_matrices=False)
         
         # Calculate explained variance ratio
         explained_variance = (S ** 2) / np.sum(S ** 2) * 100
         
-        # Count singular values exceeding threshold
-        k = np.sum(explained_variance > variance_threshold)
-        return max(1, k) # Ensure at least 1 component
+        # 1. Check relative variance (Proposal 1)
+        valid_variance = explained_variance > variance_threshold
+        
+        # 2. Check absolute intensity (Proposal 3)
+        # S is the singular values. In raw SVD, S loosely correlates with the L2 norm of the components.
+        # A more robust check is mapping Vt back to the data scale. 
+        # Alternatively, simpler approach: Does the component's maximum absolute contribution exceed the baseline?
+        # Component contribution = U * S * Vt
+        valid_absolute = []
+        for i in range(len(S)):
+            if not valid_variance[i]:
+                valid_absolute.append(False)
+                continue
+                
+            # Reconstruct just this single rank component in 2D
+            component_matrix = np.outer(U[:, i] * S[i], Vt[i, :])
+            # Sum across the ions to get the component's 1D TIC
+            component_tic = np.sum(component_matrix, axis=1)
+            # Does its maximum absolute signal overcome the noise floor?
+            if np.max(np.abs(component_tic)) > baseline_threshold:
+                valid_absolute.append(True)
+            else:
+                valid_absolute.append(False)
+        
+        # Count singular values exceeding both thresholds
+        k = np.sum(valid_absolute)
+        return max(1, int(k)) # Ensure at least 1 component
 
     def simplisma(self, d, k, noise_offset=1.0):
         """
@@ -317,7 +377,7 @@ class Deconvoluter:
                 if roi_matrix.shape[0] < 5:
                     continue
                     
-                k = self.estimate_rank(roi_matrix, variance_threshold)
+                k = self.estimate_rank(roi_matrix, variance_threshold, baseline_threshold)
                 initial_ST = self.simplisma(roi_matrix, k, noise_offset)
                 
                 if initial_ST is None or initial_ST.shape[0] == 0:

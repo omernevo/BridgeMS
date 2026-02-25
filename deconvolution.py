@@ -36,6 +36,37 @@ class ConstraintUnimod(Constraint):
             A[:, j] = profile
         return A
 
+def estimate_baseline_noise(tic, window_size=20):
+    """
+    Calculates the bottom-up baseline threshold.
+    Finds the lowest variance windows (quietest 10%) of the TIC 
+    and calculates Mean + 3*Sigma of those quiet zones.
+    """
+    n_scans = len(tic)
+    if n_scans < window_size * 2:
+        return np.mean(tic) + 3 * np.std(tic)
+        
+    variances = []
+    for i in range(n_scans - window_size + 1):
+        window = tic[i:i+window_size]
+        variances.append(np.var(window))
+        
+    variances = np.array(variances)
+    
+    # Find the quietest 10% of windows
+    sort_idx = np.argsort(variances)
+    n_quiet = max(1, int(len(variances) * 0.10))
+    quiet_idx = sort_idx[:n_quiet]
+    
+    # Pool points from quiet windows
+    quiet_points = []
+    for idx in quiet_idx:
+        quiet_points.extend(tic[idx:idx+window_size])
+        
+    quiet_mean = np.mean(quiet_points)
+    quiet_std = np.std(quiet_points)
+    
+    return quiet_mean + 3 * quiet_std
 
 class Deconvoluter:
     def __init__(self, data_matrix, retention_times, mz_axis):
@@ -51,32 +82,108 @@ class Deconvoluter:
         self.peaks = []
         self.tic = np.sum(self.data_matrix, axis=1)
         
-    def segment_chromatogram(self, window_expansion=15, prominence_factor=0.01):
+    def segment_chromatogram(self, window_expansion=5, baseline_threshold=100000, method='threshold', variance_threshold=1.0):
         """
-        Calculates the 1D TIC and identifies Regions of Interest (ROIs).
+        Calculates the 1D TIC and identifies Regions of Interest (ROIs) 
+        using either a continuous intensity threshold or topological peak detection.
         """
-        # Peak detection on TIC
-        prominence = np.max(self.tic) * prominence_factor
-        peaks, _ = find_peaks(self.tic, prominence=prominence)
-        
-        # Calculate region widths
-        widths, width_heights, left_ips, right_ips = peak_widths(self.tic, peaks, rel_height=0.95)
-        
-        rois = []
-        for l, r in zip(left_ips, right_ips):
-            start = max(0, int(np.floor(l)) - window_expansion)
-            end = min(self.n_scans, int(np.ceil(r)) + window_expansion)
-            rois.append([start, end])
+        if method == 'threshold':
+            threshold = baseline_threshold
             
+            # Boolean array where TIC is above threshold
+            is_above = (self.tic > threshold).astype(int)
+            
+            # Find contiguous regions (where is_above changes)
+            padded = np.pad(is_above, (1, 1), mode='constant', constant_values=0)
+            diff = np.diff(padded)
+            
+            starts = np.where(diff == 1)[0]
+            ends = np.where(diff == -1)[0]
+            
+            # We want to find internal shoulders or valleys by tracking the 2D SVD rank
+            rois = []
+            window_size = 15
+            for s, e in zip(starts, ends):
+                block_len = e - s
+                
+                # Minimum length to run EFA is 3 points
+                if block_len >= 3:
+                     ranks = []
+                     
+                     # Slide window over the block
+                     for i in range(s, e):
+                         half_win = window_size // 2
+                         win_start = max(s, i - half_win)
+                         win_end = min(e, i + half_win+1)
+                         d_win = self.data_matrix[win_start:win_end, :]
+                         
+                         if d_win.shape[0] < 3:
+                             ranks.append(1)
+                         else:
+                             # SVD rank estimation on the 2D window
+                             rank = self.estimate_rank(d_win, variance_threshold)
+                             ranks.append(rank)
+                             
+                     ranks = np.array(ranks)
+                     
+                     # A "jump" or drop in rank indicates a new component or exiting component
+                     rank_changes = np.where(np.diff(ranks) != 0)[0]
+                     
+                     if len(rank_changes) > 0:
+                         # Offset by 's' to get global indices, +1 because diff shifted by 1
+                         global_changes = rank_changes + s + 1
+                         
+                         # Construct sub-blocks
+                         current_start = s
+                         for c in global_changes:
+                             # Add a sub-block from current_start to c
+                             # Left side gets expansion if it's the very beginning of the major block
+                             # Right side (the internal split) gets NO expansion to prevent overlapping
+                             start = max(0, int(current_start) - (int(window_expansion) if current_start == s else 0))
+                             end = int(c)
+                             if end > start:
+                                 rois.append([start, end])
+                             current_start = c 
+                         
+                         # Add the final sub-block
+                         # Left side (the internal split) gets NO expansion
+                         # Right side gets expansion because it's the end of the major block
+                         start = int(current_start)
+                         end = min(self.n_scans, int(e) + int(window_expansion))
+                         if end > start:
+                             rois.append([start, end])
+                             
+                         continue # Skip the default single-block append below
+                     
+                # If no rank changes found (or block too small), just use the whole block
+                start = max(0, int(s) - int(window_expansion))
+                end = min(self.n_scans, int(e) + int(window_expansion))
+                if end > start:  # Valid ROI
+                    rois.append([start, end])
+                
+        else: # topological / find_peaks
+            prominence = baseline_threshold
+            peaks, _ = find_peaks(self.tic, prominence=prominence)
+            
+            # Calculate region widths
+            widths, width_heights, left_ips, right_ips = peak_widths(self.tic, peaks, rel_height=0.95)
+            
+            rois = []
+            for l, r in zip(left_ips, right_ips):
+                start = max(0, int(np.floor(l)) - window_expansion)
+                end = min(self.n_scans, int(np.ceil(r)) + window_expansion)
+                rois.append([start, end])
+            
+            rois.sort(key=lambda x: x[0])
+
         if not rois:
             return []
             
-        # Merge overlapping ROIs
-        rois.sort(key=lambda x: x[0])
+        # Merge overlapping ROIs (applies to both methods)
         merged_rois = [rois[0]]
         for current_start, current_end in rois[1:]:
             last_start, last_end = merged_rois[-1]
-            if current_start <= last_end:  # Overlap found
+            if current_start < last_end:  # Overlap found (strict inequality to save valley splits)
                 merged_rois[-1] = [last_start, max(last_end, current_end)]
             else:
                 merged_rois.append([current_start, current_end])
@@ -175,12 +282,12 @@ class Deconvoluter:
             print(f"MCR-ALS Optimization failed: {e}")
             return None, None
 
-    def deconvolute(self, variance_threshold=1.0, noise_offset=1.0, minimum_area_threshold=100.0, prominence_factor=0.001):
+    def deconvolute(self, variance_threshold=10.0, noise_offset=1.0, minimum_area_threshold=100.0, baseline_threshold=0.0, window_expansion=5, segmentation_method='threshold'):
         """
         Executes the full deconvolution pipeline on all segments.
         Returns a pandas DataFrame of results and populates self.peaks.
         """
-        rois = self.segment_chromatogram(prominence_factor=prominence_factor)
+        rois = self.segment_chromatogram(window_expansion=window_expansion, baseline_threshold=baseline_threshold, method=segmentation_method, variance_threshold=variance_threshold)
         results = []
         peak_id = 1
         

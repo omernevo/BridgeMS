@@ -1,0 +1,11 @@
+GLOBAL
+- parse MSP libraries to a np arrays
+
+PEAK
+- Clean MS - remove very small noise
+
+- Calculate cosine distances; penalize small peaks but  not too much
+
+- Exclude ions 18, 28, 32, 44, 207, 281
+
+- Stein-Scott - reverse search 

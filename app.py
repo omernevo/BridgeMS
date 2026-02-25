@@ -349,8 +349,12 @@ if 'deconv_noise_offset' not in st.session_state:
     st.session_state['deconv_noise_offset'] = 1.0
 if 'deconv_min_area' not in st.session_state:
     st.session_state['deconv_min_area'] = 100000.0
-if 'deconv_prominence' not in st.session_state:
-    st.session_state['deconv_prominence'] = 0.5
+if 'deconv_baseline_threshold' not in st.session_state:
+    st.session_state['deconv_baseline_threshold'] = 0.0
+if 'deconv_window_expansion' not in st.session_state:
+    st.session_state['deconv_window_expansion'] = 5
+if 'deconv_segmentation_method' not in st.session_state:
+    st.session_state['deconv_segmentation_method'] = 'Threshold'
 
 # Identification defaults
 if 'id_column' not in st.session_state:
@@ -407,7 +411,9 @@ def run_pipeline(loader_key=None):
                     variance_threshold=st.session_state['deconv_variance_threshold'],
                     noise_offset=st.session_state['deconv_noise_offset'],
                     minimum_area_threshold=st.session_state['deconv_min_area'],
-                    prominence_factor=st.session_state['deconv_prominence'] / 100.0
+                    baseline_threshold=st.session_state['deconv_baseline_threshold'],
+                    window_expansion=st.session_state['deconv_window_expansion'],
+                    segmentation_method=st.session_state['deconv_segmentation_method'].lower()
                 )
                 l.deconv_peaks = peaks
                 l.deconv_df = df
@@ -484,11 +490,11 @@ with st.sidebar:
     
     # DEBUG LOADER FOR AUTOMATED TESTING
     if st.button("Load Linda CDF (Debug)"):
-        with open("linda_nt080-b_5.CDF", "rb") as f:
+        with open("TestData/lg_6_194.CDF", "rb") as f:
             class DummyFile:
                 def __init__(self, data):
                     self.data = data
-                    self.name = "linda_nt080-b_5.CDF"
+                    self.name = "TestData/lg_6_194.CDF"
                 def getvalue(self):
                     return self.data
             uploaded_file = DummyFile(f.read())
@@ -537,8 +543,13 @@ with st.sidebar:
                     
                     st.session_state['pp_cutoff_start'] = float(min_rt)
                     st.session_state['pp_cutoff_end'] = float(max_rt)
+                    
+                    # Auto-calculate baseline noise threshold
+                    from deconvolution import estimate_baseline_noise
+                    auto_thresh = estimate_baseline_noise(tic)
+                    st.session_state['deconv_baseline_threshold'] = float(auto_thresh)
                 except Exception as e:
-                    st.error(f"Error calculating max RT: {e}") 
+                    st.error(f"Error calculating max RT and baseline: {e}") 
                     
                 # Apply Compression & Cutoffs
                 if st.session_state['pp_compression'] > 0:
@@ -710,35 +721,52 @@ with col_analysis:
             )
         
     with st.expander("Deconvolution"):
-        st.session_state['deconv_variance_threshold'] = st.number_input(
+        st.number_input(
             "Variance Threshold (%)", 
             min_value=0.1, 
-            value=st.session_state['deconv_variance_threshold'],
             step=0.1,
+            key='deconv_variance_threshold',
             on_change=run_pipeline,
             help="Minimum variance explained by a singular value to be considered a pure component."
         )
-        st.session_state['deconv_noise_offset'] = st.number_input(
+        st.number_input(
             "Noise Offset (SIMPLISMA)", 
             min_value=0.1, 
-            value=st.session_state['deconv_noise_offset'],
             step=0.1,
+            key='deconv_noise_offset',
             on_change=run_pipeline,
             help="Noise offset to prevent baseline noise from being selected as pure variables."
         )
-        st.session_state['deconv_prominence'] = st.number_input(
-            "Peak Finding Sensitivity (%)", 
-            min_value=0.001, 
-            value=st.session_state['deconv_prominence'],
-            step=0.05,
+        st.selectbox(
+            "Segmentation Method",
+            ["Threshold", "Topological"],
+            index=["Threshold", "Topological"].index(st.session_state.get('deconv_segmentation_method', 'Threshold')),
+            key='deconv_segmentation_method',
             on_change=run_pipeline,
-            help="Threshold for finding regions of interest. Lower finds more peaks."
+            help="Method for grouping regions of interest. Threshold catches overlapping peaks based on pure intensity. Topological strictly follows peak curves."
         )
-        st.session_state['deconv_min_area'] = st.number_input(
+        st.number_input(
+            "Baseline Threshold (Auto-Optimized)", 
+            min_value=0.0, 
+            step=100.0,
+            value=st.session_state['deconv_baseline_threshold'],
+            key='deconv_baseline_threshold',
+            on_change=run_pipeline,
+            help="Absolute intensity threshold for finding regions of interest. Auto-calculated from baseline noise."
+        )
+        st.number_input(
+            "Window Expansion (scans)", 
+            min_value=1, 
+            step=1,
+            key='deconv_window_expansion',
+            on_change=run_pipeline,
+            help="Number of scans to expand detected peaks left and right before merging ROIs. Lower allows isolating smaller peaks."
+        )
+        st.number_input(
             "Minimum Peak Area", 
             min_value=0.0, 
-            value=float(st.session_state['deconv_min_area']),
             step=10000.0,
+            key='deconv_min_area',
             on_change=run_pipeline,
             help="Discard resolved components with an integrated area below this value."
         )
@@ -869,7 +897,17 @@ with col_main:
                 hoverinfo='x+y',
                 uid="compare_tic"
             ))
-        
+            
+        # Add Auto-Baseline Threshold Line
+        if st.session_state.get('deconv_baseline_threshold', 0.0) > 0:
+            fig_tic.add_hline(
+                y=st.session_state['deconv_baseline_threshold'], 
+                line_dash="dash", 
+                line_color="red", 
+                exclude_empty_subplots=False,
+                opacity=0.6,
+                annotation_text="Baseline Noise Floor"
+            )
     
         # RI Markers
         if st.session_state['ri_markers']:
@@ -898,90 +936,52 @@ with col_main:
         # Deconvolution Peaks
         if hasattr(loader, 'deconv_peaks') and loader.deconv_peaks:
             peak_rts = [p['RT'] / 60.0 for p in loader.deconv_peaks]
-            # Use 'yref=paper' logic by setting y=1 on a secondary invisible y-axis 
-            # OR we can simply draw them at y=1 on a normalized scale, but Plotly supports yref='paper' for symbols as annotations.
-            # However, Scattergl markers must use raw y-values. To make them visible regardless of zoom,
-            # we can calculate their local heights but the user wants them at the top. We'll use y=1 on a secondary axis or stick to max(tic).
-            # The most robust way to keep it at the top while zooming is using shape/annotations, but we have 95 points.
-            # Let's attach them to the actual TIC height at that RT + a small offset so they track the data zoom:
             peak_ints = [tic_display[min(p['Scan_Index'], len(tic_display)-1)] * 1.05 for p in loader.deconv_peaks]
             peak_texts = [p['Peak_ID'] for p in loader.deconv_peaks]
             
-            # Find which peak to highlight based on selected scan
-            best_peak = None
-            max_contribution = 0
+            # Define two distinct alternating colors matching the theme vibe
+            color_a = 'rgba(0, 255, 255, 0.4)'   # Cyan-ish
+            color_b = 'rgba(255, 0, 255, 0.4)'   # Magenta-ish
             
-            # Robust Selection Strategy 1: User clicked exactly inside a nonzero peak profile
-            for p in loader.deconv_peaks:
-                if selected_scan < len(p['Profile']):
-                    contribution = p['Profile'][selected_scan]
-                    if contribution > max_contribution and contribution > 0:
-                        max_contribution = contribution
-                        best_peak = p
-                        
-            # Robust Selection Strategy 2: User clicked the list marker causing exact index match
-            if best_peak is None:
-                for p in loader.deconv_peaks:
-                    if p['Scan_Index'] == selected_scan:
-                        best_peak = p
-                        break
-                        
-            # Robust Selection Strategy 3: User clicked near a triangle marker but Plotly snapped to slightly adjacent bin
-            if best_peak is None:
-                min_dist = 999
-                for p in loader.deconv_peaks:
-                    peak_rt_mins = p['RT'] / 60.0
-                    dist = abs(selected_rt - peak_rt_mins)
-                    if dist < min_dist and dist < (5.0 / 60.0): # Within 5 seconds
-                        min_dist = dist
-                        best_peak = p
+            drawn_peak_count = 0
+            for i, p in enumerate(loader.deconv_peaks):
+                nz_indices = np.where(p['Profile'] > 0)[0]
+                if len(nz_indices) > 0:
+                    start_idx = max(0, nz_indices[0] - 1)
+                    end_idx = min(len(rt_display), nz_indices[-1] + 2)
+                    
+                    # Create the x and y arrays for this specific peak's profile
+                    p_rt = rt_display[start_idx:end_idx]
+                    p_prof = p['Profile'][start_idx:end_idx]
+                    
+                    # Alternate colors based ONLY on drawn peaks
+                    fill_color = color_a if drawn_peak_count % 2 == 0 else color_b
+                    
+                    fig_tic.add_trace(go.Scattergl(
+                        x=p_rt,
+                        y=p_prof,
+                        mode='lines',
+                        fill='tozeroy',
+                        name=p['Peak_ID'],
+                        line=dict(color='rgba(0,0,0,0)', width=0),
+                        fillcolor=fill_color,
+                        hoverinfo='skip',
+                        showlegend=False,
+                        uid=f"deconv_peak_{i}"
+                    ))
+                    
+                    drawn_peak_count += 1
             
-            highlight_peak_id = best_peak['Peak_ID'] if best_peak else None
-
-            # Base Unselected Peaks (Static structural trace to prevent Plotly WebGL zoom drop)
-            marker_colors = ['green'] * len(loader.deconv_peaks)
-            if best_peak:
-                 for i, p in enumerate(loader.deconv_peaks):
-                      if p['Peak_ID'] == highlight_peak_id:
-                           marker_colors[i] = '#FF00FF'
-                           break
-
+            # Also keep the apex markers for tooltips
             fig_tic.add_trace(go.Scattergl(
                 x=peak_rts,
                 y=peak_ints,
                 mode='markers',
-                marker=dict(symbol='triangle-down', size=15, color=marker_colors, line=dict(color='black', width=1)), 
+                marker=dict(symbol='triangle-down', size=10, color='rgba(255,255,255,0.8)', line=dict(color='black', width=1)), 
                 name='Deconvoluted Peaks',
                 hovertext=peak_texts,
                 hoverinfo='text+x',
-                uid="deconv_peaks_base"
-            ))
-            
-            # Create a constant length array matching the primary trace length exactly
-            hl_y = np.zeros(len(rt_display))
-            hl_name = "Selected Component (None)"
-            
-            if best_peak:
-                nz_indices = np.where(best_peak['Profile'] > 0)[0]
-                if len(nz_indices) > 0:
-                    start_idx = max(0, nz_indices[0] - 1)
-                    end_idx = min(len(rt_display), nz_indices[-1] + 2)
-                    hl_y[start_idx:end_idx] = best_peak['Profile'][start_idx:end_idx]
-                    hl_name = f"Component ({best_peak['Peak_ID']})"
-
-            # Explicitly close the polygon bounds on the zero baseline
-            hl_x_poly = list(rt_display) + [rt_display[-1], rt_display[0], rt_display[0]]
-            hl_y_poly = list(hl_y) + [0, 0, 0]
-
-            fig_tic.add_trace(go.Scattergl(
-                x=hl_x_poly,
-                y=hl_y_poly,
-                mode='lines',
-                fill='toself',
-                name=hl_name,
-                line=dict(color='rgba(0, 0, 0, 0)', width=0), 
-                fillcolor='rgba(255, 0, 255, 0.3)',
-                uid="peak_profile_highlight"
+                uid="deconv_peaks_apex"
             ))
 
         # Set layout for interactivity
@@ -1016,13 +1016,13 @@ with col_main:
             uirevision=st.session_state.get('file_name', 'constant'), # Preserves zoom on rerun reliably
         )
         
-        # Use on_select="rerun" to capture click events
         st.plotly_chart(
             fig_tic, 
-            use_container_width=True, 
-            on_select="rerun", 
+            use_container_width=True,
+            on_select="rerun",
+            selection_mode="points",
             key="tic_chart",
-            config={'scrollZoom': True, 'displayModeBar': True}
+            config={'scrollZoom': True, 'displayModeBar': True, 'doubleClick': 'reset'}
         )
     
         
@@ -1226,7 +1226,9 @@ with col_main:
                     height=210, # Match height to mass spectrum panel, slightly shorter
                     hide_index=True,
                     column_config=col_config,
-                    key="components_df"
+                    key="components_df",
+                    on_select="rerun",
+                    selection_mode="single-row"
                 )
             else:
                 st.markdown("#### Identified Components")

@@ -1,0 +1,36 @@
+# Goal Description
+
+The goal is to replace the fragile, top-down "Prominence Factor" with a statistically robust, bottom-up "Baseline Noise Floor" calculation. Furthermore, the segmentation logic will be upgraded to a **Hybrid 2D Sliding Window Evolving Factor Analysis (EFA)** to perfectly isolate overlapping peaks and hidden shoulders before MCR-ALS deconvolution.
+
+## Proposed Changes
+
+### 1. Auto-Optimized Baseline (Bottom-Up Noise Floor)
+*   **Module**: `deconvolution.py` (or a helper in `app.py`)
+*   **Logic**: 
+    1. Calculate the variance of the TIC across a small rolling window (e.g., 20 scans).
+    2. Identify the lowest ~10% of these variance windows (the quietest parts of the chromatogram).
+    3. Calculate the Mean and Standard Deviation (Sigma) of the TIC intensity in those quiet zones.
+    4. Set the `auto_baseline_threshold = Mean + (3 * Sigma)`.
+
+### 2. User Interface Updates
+*   **Module**: `app.py`
+*   **Logic**:
+    *   Remove the "Prominence %" slider.
+    *   Add a Number Input for "Baseline Threshold". Default this to the `auto_baseline_threshold`.
+    *   Update the Plotly chromatogram generation to overlay a horizontal, dashed red line at `y = Baseline Threshold` as a visual guide for the user.
+
+### 3. Hybrid 2D EFA Segmentation
+*   **Module**: `deconvolution.py` -> `Deconvoluter.segment_chromatogram`
+*   **Logic**:
+    1.  **Island Finding**: Use the `baseline_threshold` to isolate contiguous "islands" of signal on the 1D TIC, discarding the vast majority of empty baseline.
+    2.  **2D SVD Sliding Window**: For each island, slide a small window (e.g., 5 scans) across the raw 2D data matrix (`data_matrix[start:end, :]`).
+    3.  **Complexity Curve (Rank)**: At each step, perform SVD to estimate the local rank (e.g., using a variance threshold to count significant singular values). This generates a rank trace (0, 1, 2...).
+    4.  **Shoulder Slicing**: Identify the scans where the rank jumps (e.g., 1 -> 2) or drops. These indicate the entry or exit of co-eluting compounds. Split the island into separated Sub-ROIs at these exact boundaries.
+    5.  **Expansion**: Apply `window_expansion` padding *only* to the external bounds of the original island, leaving the heavily congested internal splits (the shoulders) sharply isolated.
+
+## Verification Plan
+
+1.  Verify the auto-optimized noise floor accurately sits just above the baseline hiss without cutting off valid peak tails.
+2.  Verify the horizontal red line updates instantly when the user manually overrides the Threshold Number Input.
+3.  Verify that testing on heavily merged, shoulder-heavy regions (like the sesquiterpene cluster) correctly slices the massive blocks into distinct 1-component matrices based on 2SVD rank jumps.
+4.  Monitor compute time to ensure the sliding window SVD on *isolated islands* remains acceptably fast (under a few seconds).

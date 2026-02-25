@@ -2,46 +2,51 @@ import streamlit as st
 import plotly.graph_objects as go
 import numpy as np
 
-if 'sel' not in st.session_state:
-    st.session_state.sel = 0
+# A simple Streamlit app to test Plotly zoom reset
+st.set_page_config(layout="wide")
+st.title("Zoom Test")
 
-x = np.arange(1000)
-y = np.sin(x/50.0)
+if "selected" not in st.session_state:
+    st.session_state.selected = None
+
+# Dummy data
+x = np.linspace(0, 10, 1000)
+y = np.sin(x) + np.random.normal(0, 0.1, 1000)
 
 fig = go.Figure()
-fig.add_trace(go.Scattergl(x=x, y=y, mode='lines', name='Line'))
 
-# Add static markers
-fig.add_trace(go.Scattergl(
-    x=x[::100], 
-    y=y[::100], 
-    mode='markers', 
-    marker=dict(color='green', size=10),
-    uid="static_markers"
-))
+# Base trace
+fig.add_trace(go.Scatter(x=x, y=y, mode='lines', name='Data', uid='data'))
 
-# Highlight mechanism
-hl_x = [x[st.session_state.sel * 100]] if st.session_state.sel < 10 else [None]
-hl_y = [y[st.session_state.sel * 100]] if st.session_state.sel < 10 else [None]
+# Check current selection from session state
+selection = st.session_state.get("plot_selection", {})
 
-fig.add_trace(go.Scattergl(
-    x=hl_x,
-    y=hl_y,
-    mode='markers',
-    marker=dict(color='magenta', size=20),
-    uid="hl_marker"
+if isinstance(selection, dict) and "selection" in selection and selection["selection"]["points"]:
+    clicked_x = selection["selection"]["points"][0]["x"]
+    st.session_state.selected = clicked_x
+
+clicked_x = st.session_state.selected
+
+# Highlight trace
+hl_y = np.zeros(len(x))
+hl_name = "Selected (None)"
+if clicked_x is not None:
+    # Find closest 50 points
+    idx = np.abs(x - clicked_x).argmin()
+    start = max(0, idx - 25)
+    end = min(len(x), idx + 25)
+    hl_y[start:end] = y[start:end]
+    hl_name = f"Selected ({clicked_x:.2f})"
+
+fig.add_trace(go.Scatter(
+    x=x, y=hl_y, mode='lines', fill='tozeroy', name=hl_name, uid='highlight',
+    line=dict(color='rgba(0,0,0,0)')
 ))
 
 fig.update_layout(
-    uirevision='constant',
-    xaxis=dict(uirevision='constant'),
-    yaxis=dict(uirevision='constant')
+    uirevision='constant_string',
+    xaxis=dict(uirevision='constant_string'),
+    yaxis=dict(uirevision='constant_string'),
 )
 
-event = st.plotly_chart(fig, on_select="rerun", key="test_chart")
-
-if event and event.selection.points:
-    st.session_state.sel = int(event.selection.points[0]['pointIndex'])
-    st.rerun()
-
-st.write(f"Selected index: {st.session_state.sel}")
+st.plotly_chart(fig, on_select="rerun", key="plot_selection")

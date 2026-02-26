@@ -367,6 +367,8 @@ if 'id_forward_score' not in st.session_state:
     st.session_state['id_forward_score'] = 800
 if 'id_reverse_score' not in st.session_state:
     st.session_state['id_reverse_score'] = 850
+if 'id_library_choice' not in st.session_state:
+    st.session_state['id_library_choice'] = "Global library"
 
 def run_pipeline(loader_key=None):
     """
@@ -462,6 +464,113 @@ def find_major_peaks(mz, intensity, threshold=1.0, distance=10.0):
         taken_mask[neighbor_mask] = True
         
     return peak_mz, peak_int, peak_labels
+
+# Cache the library load to avoid reloading on every interaction
+@st.cache_data
+def load_global_library(path):
+    return pd.read_pickle(path)
+
+@st.dialog("Library Viewer", width="large")
+def view_library_dialog(library_choice, theme):
+    if library_choice == "Global library":
+        lib_path = "MassSpecLibs/global_MS_lib.pkl"
+        if not os.path.exists(lib_path):
+            st.error(f"Global library not found at: {lib_path}")
+            return
+            
+        try:
+            df = load_global_library(lib_path)
+            
+            # Use columns to split viewer 50/50
+            col_list, col_spec = st.columns([1, 1])
+            
+            with col_list:
+                st.markdown("### Entries")
+                
+                # Order as requested: Name, CAS, InChiKey, Formula
+                display_cols = ['Name', 'CAS', 'InChiKey', 'Formula']
+                # Ensure columns exist to avoid KeyError if library is missing some
+                actual_cols = [c for c in display_cols if c in df.columns]
+                display_df = df[actual_cols]
+                
+                # Render selectable dataframe
+                event = st.dataframe(
+                    display_df,
+                    on_select="rerun",
+                    selection_mode="single-row",
+                    use_container_width=True,
+                    hide_index=True,
+                    height=500
+                )
+                
+            with col_spec:
+                st.markdown("### Mass Spectrum")
+                if event and "selection" in event and event["selection"]["rows"]:
+                    selected_idx = event["selection"]["rows"][0]
+                    record = df.iloc[selected_idx]
+                    
+                    st.write(f"**Name:** {record.get('Name', 'Unknown')}")
+                    st.write(f"**Formula:** {record.get('Formula', 'N/A')} | **MW:** {record.get('MW', 'N/A')} | **CAS:** {record.get('CAS', 'N/A')}")
+                    
+                    mz_array = record.get('mz')
+                    int_array = record.get('intensity')
+                    
+                    if isinstance(mz_array, np.ndarray) and len(mz_array) > 0 and isinstance(int_array, np.ndarray) and len(int_array) > 0:
+                        rel_int = (int_array / np.max(int_array)) * 100
+                        
+                        fig = go.Figure()
+                        fig.add_trace(go.Bar(
+                            x=mz_array,
+                            y=rel_int,
+                            marker_color=theme['primary_line'],
+                            width=0.4,
+                            hovertext=[f"m/z: {m:.1f}<br>Rel: {r:.1f}%" for m, r in zip(mz_array, rel_int)],
+                            showlegend=False
+                        ))
+                        
+                        # Add peak labels
+                        p_mz, p_int, p_lbl = find_major_peaks(mz_array, rel_int, threshold=1.0, distance=10.0)
+                        if p_mz:
+                            fig.add_trace(go.Scatter(
+                                x=p_mz,
+                                y=p_int,
+                                mode='text',
+                                text=p_lbl,
+                                textposition='top center',
+                                textfont=dict(size=11, color=theme['accent_color']),
+                                hoverinfo='skip',
+                                showlegend=False
+                            ))
+                            
+                        fig.update_layout(
+                            paper_bgcolor=theme['paper_bg'],
+                            plot_bgcolor=theme['plot_bg'],
+                            font=dict(color=theme['text_color']),
+                            xaxis=dict(
+                                title="m/z",
+                                gridcolor=theme['grid_color'],
+                                zerolinecolor=theme['grid_color']
+                            ),
+                            yaxis=dict(
+                                title="Relative Intensity (%)",
+                                gridcolor=theme['grid_color'],
+                                zerolinecolor=theme['grid_color']
+                            ),
+                            margin=dict(l=0, r=0, t=30, b=0),
+                            height=350,
+                            hovermode="x unified"
+                        )
+                        st.plotly_chart(fig, use_container_width=True)
+                    else:
+                        st.warning("No spectral data available for this entry.")
+                else:
+                    st.info("Select a row on the left to view its spectrum.")
+                    
+        except Exception as e:
+            st.error(f"Failed to load library: {e}")
+            
+    else:
+        st.info("Loading custom library is not yet implemented.")
 
 def load_cdf_file(uploaded_file):
     """Helper to save and load a CDF file."""
@@ -713,6 +822,21 @@ with col_analysis:
         )
 
     with st.expander("Identification"):
+        # Library selector and View button on the same line
+        c_lib, c_view = st.columns([3, 1])
+        with c_lib:
+            st.session_state['id_library_choice'] = st.selectbox(
+                "Library",
+                ["Global library", "Load library"],
+                index=["Global library", "Load library"].index(st.session_state.get('id_library_choice', "Global library")),
+                help="Select which mass spectral library to use for identification."
+            )
+        with c_view:
+            st.write("") # Add vertical space so button aligns with selectbox
+            st.write("")
+            if st.button("View", key="id_view_lib"):
+                view_library_dialog(st.session_state['id_library_choice'], theme)
+                
         # Forward and Reverse scores on the same line
         c_fwd, c_rev = st.columns(2)
         with c_fwd:

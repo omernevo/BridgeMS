@@ -136,7 +136,7 @@ st.markdown(f"""
         }}
 
         /* Tooltip Content Styling - Force high contrast with darker background */
-        div[data-baseweb="tooltip"], div[role="tooltip"], div[data-baseweb="popover"] {{
+        div[data-baseweb="tooltip"], div[role="tooltip"], div[data-baseweb="popover"], div[role="dialog"] {{
             background-color: {theme['bg_color']} !important;
             color: {theme['text_color']} !important;
             border: 1px solid {theme['accent_color']} !important;
@@ -159,6 +159,18 @@ st.markdown(f"""
         .stSelectbox > div > div {{
              background-color: {theme['bg_color']};
              color: {theme['text_color']};
+        }}
+        
+        /* OVERRIDE INTERNAL STREAMLIT VARIABLES FOR DATAFRAMES */
+        :root {{
+            --secondary-background-color: {theme['secondary_bg_color']};
+            --text-color: {theme['text_color']};
+        }}
+        
+        [data-testid="stDataFrame"] > div,
+        [data-testid="stDataFrame"] canvas {{
+            background-color: {theme['bg_color']} !important;
+            color: {theme['text_color']} !important;
         }}
         
         /* File Uploader Styling */
@@ -494,8 +506,19 @@ def view_library_dialog(library_choice, theme):
                 display_df = df[actual_cols]
                 
                 # Render selectable dataframe
+                def alternate_styler(s):
+                    # For performance, only generate two distinct row colors
+                    c1 = theme['bg_color']
+                    c2 = theme['secondary_bg_color']
+                    tc = theme['text_color']
+                    # Creates alternating background colors globally with explicit high-contrast text color
+                    return [f'background-color: {c1}; color: {tc}' if i % 2 == 0 else f'background-color: {c2}; color: {tc}' for i in range(len(s))]
+                
+                # Apply column-wise which is remarkably faster than row-wise iteration
+                styled_df = display_df.style.apply(alternate_styler, axis=0)
+
                 event = st.dataframe(
-                    display_df,
+                    styled_df,
                     on_select="rerun",
                     selection_mode="single-row",
                     use_container_width=True,
@@ -823,7 +846,8 @@ with col_analysis:
 
     with st.expander("Identification"):
         # Library selector and View button on the same line
-        c_lib, c_view = st.columns([3, 1])
+        # Changing ratio to give the button a smaller, squarer footprint
+        c_lib, c_view = st.columns([5, 1])
         with c_lib:
             st.session_state['id_library_choice'] = st.selectbox(
                 "Library",
@@ -834,7 +858,7 @@ with col_analysis:
         with c_view:
             st.write("") # Add vertical space so button aligns with selectbox
             st.write("")
-            if st.button("View", key="id_view_lib"):
+            if st.button("👁️", key="id_view_lib", help="View Library", use_container_width=True):
                 view_library_dialog(st.session_state['id_library_choice'], theme)
                 
         # Forward and Reverse scores on the same line

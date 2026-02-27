@@ -4,7 +4,7 @@ import pandas as pd
 import numpy as np
 from pathlib import Path
 
-def parse_msp(file_path):
+def parse_msp(file_path, inchikey_dict_path="MassSpecLibs/inchikey_to_cas_dict.json.gz"):
     """
     Parses an MSP formatted mass spectrum library and extracts data into a pandas DataFrame.
     
@@ -140,6 +140,55 @@ def parse_msp(file_path):
     # Fill NAs logically
     df.fillna(pd.NA, inplace=True)
     
+    # Attempt to use InChiKey -> CAS dictionary if path is provided and file exists
+    if inchikey_dict_path and os.path.exists(inchikey_dict_path):
+        import gzip
+        import json
+        print(f"Loading InChiKey CAS dictionary from {inchikey_dict_path}...")
+        try:
+            with gzip.open(inchikey_dict_path, 'rt', encoding='utf-8') as dict_f:
+                inchikey_to_cas = json.load(dict_f)
+            
+            # Find rows where we have InChiKey but NO CAS
+            mask_needs_cas = pd.isna(df['CAS']) & ~pd.isna(df['InChiKey'])
+            initial_missing = mask_needs_cas.sum()
+            
+            if initial_missing > 0:
+                print(f"Found {int(initial_missing)} entries missing CAS but with InChiKey. Building block index...")
+                
+                # Build block fallback index since stereo/isotope suffixes often mismatch
+                block_index = {}
+                for k, v in inchikey_to_cas.items():
+                    block = k.split('-')[0]
+                    if block not in block_index:
+                        block_index[block] = v
+                        
+                print("Looking up missing CAS numbers...")
+                
+                successful_count = 0
+                for idx in df[mask_needs_cas].index:
+                    raw_key = df.at[idx, 'InChiKey']
+                    if pd.isna(raw_key): continue
+                    
+                    clean_key = str(raw_key).strip()
+                    
+                    # 1. Exact match attempt
+                    cas_match = inchikey_to_cas.get(clean_key)
+                    
+                    # 2. Block fallback attempt
+                    if not cas_match:
+                        block = clean_key.split('-')[0]
+                        cas_match = block_index.get(block)
+                        
+                    if cas_match and isinstance(cas_match, str) and len(cas_match) > 0:
+                        df.at[idx, 'CAS'] = cas_match
+                        successful_count += 1
+                
+                print(f"Rescued {int(successful_count)} CAS numbers using dictionary!")
+                
+        except Exception as e:
+            print(f"Warning: Failed to apply InChiKey CAS lookup dictionary: {e}")
+            
     return df
 
 def save_to_global_lib(df, target_dir="MassSpecLibs", filename="global_MS_lib.pkl"):

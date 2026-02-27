@@ -8,6 +8,7 @@ import uuid
 from gcms_loader import GCMSLoader
 from ri_analyzer import AlkaneStandardAnalyzer, calculate_retention_index
 from deconvolution import Deconvoluter
+from msp_parser import parse_msp
 
 # Page configuration
 st.set_page_config(page_title="GC-MS Viewer", layout="wide")
@@ -115,6 +116,38 @@ st.markdown(f"""
         section[data-testid="stSidebar"] {{
             background-color: {theme['secondary_bg_color']};
         }}
+        
+        button[data-testid="baseButton-secondary"]:has(p:contains("ID_VIEW_EYE")) p {{
+            display: none !important;
+        }}
+        
+        button[data-testid="baseButton-secondary"]:has(p:contains("ID_VIEW_EYE"))::before {{
+            content: '';
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 24px;
+            height: 24px;
+            background-color: {theme['text_color']} !important;
+            -webkit-mask-image: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAARCAYAAAC8XK78AAADMElEQVR4nJWWTU9bRxSGz1zj+iLZOF1gpCSb0FLhqIYuajZhD9sGaNJiVk26Sv9Ak0pps0hYFGfdsElNYFvS8KVGwj+hAalhAYKljb1AXArXEjNPF8bXHrBNeqSRZs7HO++Ze2bOVVqfIv9XlIgSJUo5IiKCGIHqTLD9pCW6ElEiHXXPy8VxnGBujJHjk39FEOns7KzbVNV2xqx1DkoJgnQELFUtvmpoTEApJUqUHBwcyNraqqyursnm5qaUSiVBkER3QlKpz2VkZERGR0flypWPBUEwXMhNNSaMiGh9itYabTTGmHNDA2CMYXZ2lr7P+jgLw3VdkjeTJG8mcV030Pf1fcqLF7+hdTW2OW51aKNpQ6AK4HkemUwm2CAS+YiHD39kb2+Pmuzu7vLop0dEIpHAL5OZxPMOzxJoTsIi0MypUqkwNjYWgIbDHeTmcgBUKj7r+XXevv0L3/cBmJ9/RTgcDvxv3/4K3/eDhC4hYBsBnjz5JQATESYnvwVgZ2eHdDqNiHDnztccHx8HpzE1NWXFPP75cfAZP5gAwNbWFrFYzAJbXl4C4O43dwPdgx8esF/aZ+7VHAArKytWTDQa5f37f5qS0LoNgWw2awE5jsO7d38DkEwmLX0i0U1/fz8AGxsbhEIhK3Zm5tfmBIymfrHPSTwet9bGGCkUiiIiMvjFoKXf3y/J4OCAiIgUi0XRWrfFsqRZEQIUi0WuX79mZXLv3ndBDQwNDQX6dPpLtre3Abj//X0r5uq1qxQKhZYnINq0LsJcLmeBua7Lmzd/AuD7Pvl8nnx+nZOTEwCWlpdwO10r5uXvLy8pQqObXEMdkJienra+aVdXF9nsDOVyKaj8crnM8+dZ4vGuwC8Ucnj27GnLzetFGBC4yK5G4vXrRQYGBqzMEokEt4ZvMTw8TE9Pj2VLpVIsLv7RsHmLh0i3PIGLJLwjj4WFBSYmJuj9pNd6fiORCDd6bzA+Ps78wjye57XNvE7gFGWMptqLGntnfV7TOKp+YY6OjqRUKsnh4aGIiMRiMUkkuiUajdVvB8Yq9vOdudb0lNa6RdO8SKa6VBaZRjEYOfsxkPYtvo73Hyo1gcFS+Xc5AAAAAElFTkSuQmCC');
+            mask-image: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAARCAYAAAC8XK78AAADMElEQVR4nJWWTU9bRxSGz1zj+iLZOF1gpCSb0FLhqIYuajZhD9sGaNJiVk26Sv9Ak0pps0hYFGfdsElNYFvS8KVGwj+hAalhAYKljb1AXArXEjNPF8bXHrBNeqSRZs7HO++Ze2bOVVqfIv9XlIgSJUo5IiKCGIHqTLD9pCW6ElEiHXXPy8VxnGBujJHjk39FEOns7KzbVNV2xqx1DkoJgnQELFUtvmpoTEApJUqUHBwcyNraqqyursnm5qaUSiVBkER3QlKpz2VkZERGR0flypWPBUEwXMhNNSaMiGh9itYabTTGmHNDA2CMYXZ2lr7P+jgLw3VdkjeTJG8mcV030Pf1fcqLF7+hdTW2OW51aKNpQ6AK4HkemUwm2CAS+YiHD39kb2+Pmuzu7vLop0dEIpHAL5OZxPMOzxJoTsIi0MypUqkwNjYWgIbDHeTmcgBUKj7r+XXevv0L3/cBmJ9/RTgcDvxv3/4K3/eDhC4hYBsBnjz5JQATESYnvwVgZ2eHdDqNiHDnztccHx8HpzE1NWXFPP75cfAZP5gAwNbWFrFYzAJbXl4C4O43dwPdgx8esF/aZ+7VHAArKytWTDQa5f37f5qS0LoNgWw2awE5jsO7d38DkEwmLX0i0U1/fz8AGxsbhEIhK3Zm5tfmBIymfrHPSTwet9bGGCkUiiIiMvjFoKXf3y/J4OCAiIgUi0XRWrfFsqRZEQIUi0WuX79mZXLv3ndBDQwNDQX6dPpLtre3Abj//X0r5uq1qxQKhZYnINq0LsJcLmeBua7Lmzd/AuD7Pvl8nnx+nZOTEwCWlpdwO10r5uXvLy8pQqObXEMdkJienra+aVdXF9nsDOVyKaj8crnM8+dZ4vGuwC8Ucnj27GnLzetFGBC4yK5G4vXrRQYGBqzMEokEt4ZvMTw8TE9Pj2VLpVIsLv7RsHmLh0i3PIGLJLwjj4WFBSYmJuj9pNd6fiORCDd6bzA+Ps78wjye57XNvE7gFGWMptqLGntnfV7TOKp+YY6OjqRUKsnh4aGIiMRiMUkkuiUajdVvB8Yq9vOdudb0lNa6RdO8SKa6VBaZRjEYOfsxkPYtvo73Hyo1gcFS+Xc5AAAAAElFTkSuQmCC');
+            -webkit-mask-size: contain;
+            mask-size: contain;
+            -webkit-mask-repeat: no-repeat;
+            mask-repeat: no-repeat;
+            -webkit-mask-position: center;
+            mask-position: center;
+        }}
+        
+        button[data-testid="baseButton-secondary"]:has(p:contains("ID_VIEW_EYE")):hover::before {{
+             background-color: {theme['bg_color']} !important;
+        }}
+
+
+
+
+
 
         /* Compact Sidebar Styling */
         section[data-testid="stSidebar"] .block-container {{
@@ -196,7 +229,6 @@ st.markdown(f"""
         }}
         
         /* Further compress file uploader container in sidebar */
-        /* Further compress file uploader container in sidebar */
         [data-testid='stFileUploader'] {{
             margin-bottom: -1rem !important; /* Relaxed margin */
         }}
@@ -216,16 +248,61 @@ st.markdown(f"""
             border-color: {theme['accent_color']};
         }}
         
+        /* Styled File Uploader Button (Match Refresh Button) */
+        [data-testid='stFileUploader'] button {{
+             font-size: 0.8rem !important; /* Slightly larger */
+             font-weight: bold !important;
+             background-color: transparent !important;
+             border: 1px solid {theme['accent_color']} !important;
+             color: {theme['text_color']} !important;
+             border-radius: 4px; 
+             padding: 0.2rem 0.5rem !important; /* Restore some padding */
+             line-height: 1.2 !important;
+             min-height: 0px !important;
+             height: auto !important;
+        }}
+        [data-testid='stFileUploader'] button:hover {{
+             background-color: {theme['accent_color']} !important;
+             color: {theme['bg_color']} !important;
+             border-color: {theme['accent_color']} !important;
+        }}
+        
+        /* Compact File Uploader Dropzone */
+        [data-testid='stFileUploader'] section {{
+            padding: 0.5rem !important; /* Relaxed dropzone padding */
+            min-height: 0px !important;
+        }}
+        
+        /* Reduce text size in uploader */
+        [data-testid='stFileUploader'] small {{
+            display: none; /* Hide 'Limit 200MB' text */
+        }}
+        [data-testid='stFileUploader'] span {{
+            font-size: 0.8rem !important; /* Slightly larger */
+        }}
+        
+        /* Small headers in sidebar */
+        section[data-testid="stSidebar"] h1 {{
+            font-size: 1.1rem !important;
+            margin-bottom: 0.2rem !important;
+        }}
+        section[data-testid="stSidebar"] h2 {{
+             font-size: 1.0rem !important;
+             margin-bottom: 0.2rem !important;
+        }}
+        
+        /* Minimize slider padding */
+        .stSlider {{
+            padding-top: 0rem !important;
+            padding-bottom: 0rem !important;
+        }}
+        
         /* Hide Streamlit Header Decoration and Footer */
         header {{background: transparent !important;}}
         div[data-testid="stDecoration"] {{visibility: hidden;}}
         #MainMenu {{visibility: hidden;}}
         footer {{visibility: hidden;}}
         
-        /* Compact Sidebar Styling */
-        section[data-testid="stSidebar"] .block-container {{
-            padding-top: 1rem !important; 
-            padding-bottom: 0rem !important;
             padding-left: 0.5rem !important;
             padding-right: 0.5rem !important;
         }}
@@ -493,11 +570,55 @@ def view_library_dialog(library_choice, theme):
         try:
             df = load_global_library(lib_path)
             
+            if st.session_state.get('library_append_success'):
+                st.success(f"Successfully appended {st.session_state['library_append_success']} records!")
+                st.session_state['library_append_success'] = None
+                
+            # Top header for corner button
+            _, c_head_right = st.columns([3, 1])
+            with c_head_right:
+                if st.button("Append spectral library", use_container_width=True):
+                    st.session_state['show_append_uploader'] = not st.session_state.get('show_append_uploader', False)
+                    
+            if st.session_state.get('show_append_uploader', False):
+                uploaded_msp = st.file_uploader("Upload MSP file to append", type=['msp'], key="append_lib_uploader")
+                if uploaded_msp is not None:
+                    with st.spinner("Parsing MSP file..."):
+                        # Save temp file
+                        temp_dir = tempfile.mkdtemp()
+                        temp_path = os.path.join(temp_dir, uploaded_msp.name)
+                        with open(temp_path, "wb") as f:
+                            f.write(uploaded_msp.getbuffer())
+                        
+                        try:
+                            # Parse new records
+                            new_df = parse_msp(temp_path)
+                            if not new_df.empty:
+                                
+                                # Append to existing and save back to pickle
+                                df = pd.concat([df, new_df], ignore_index=True)
+                                df.to_pickle(lib_path)
+                                
+                                # Clear cache so it reloads fresh
+                                load_global_library.clear()
+                                st.session_state['show_append_uploader'] = False
+                                st.session_state['library_append_success'] = len(new_df)
+                                st.rerun(scope="fragment")
+                            else:
+                                st.warning("No valid records found in the uploaded MSP file.")
+                        except Exception as e:
+                            st.error(f"Error parsing MSP file: {str(e)}")
+                        finally:
+                            # Cleanup
+                            if os.path.exists(temp_path):
+                                os.remove(temp_path)
+
             # Use columns to split viewer 50/50
             col_list, col_spec = st.columns([1, 1])
             
             with col_list:
                 st.markdown("### Entries")
+                st.write(f"{len(df)} entries")
                 
                 # Order as requested: Name, CAS, InChiKey, Formula
                 display_cols = ['Name', 'CAS', 'InChiKey', 'Formula']
@@ -845,21 +966,8 @@ with col_analysis:
         )
 
     with st.expander("Identification"):
-        # Library selector and View button on the same line
-        # Changing ratio to give the button a smaller, squarer footprint
-        c_lib, c_view = st.columns([5, 1])
-        with c_lib:
-            st.session_state['id_library_choice'] = st.selectbox(
-                "Library",
-                ["Global library", "Load library"],
-                index=["Global library", "Load library"].index(st.session_state.get('id_library_choice', "Global library")),
-                help="Select which mass spectral library to use for identification."
-            )
-        with c_view:
-            st.write("") # Add vertical space so button aligns with selectbox
-            st.write("")
-            if st.button("👁️", key="id_view_lib", help="View Library", use_container_width=True):
-                view_library_dialog(st.session_state['id_library_choice'], theme)
+        if st.button("View library", key="id_view_lib", use_container_width=True):
+            view_library_dialog(st.session_state.get('id_library_choice', "Global library"), theme)
                 
         # Forward and Reverse scores on the same line
         c_fwd, c_rev = st.columns(2)

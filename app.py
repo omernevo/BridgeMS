@@ -1,4 +1,8 @@
 import streamlit as st
+
+# We must set initial_sidebar_state right here in set_page_config
+st.set_page_config(page_title="GC-MS Viewer", layout="wide", initial_sidebar_state="expanded" if not st.session_state.get('sidebar_collapsed_flag', False) else "collapsed")
+
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
@@ -9,10 +13,7 @@ from gcms_loader import GCMSLoader
 from ri_analyzer import AlkaneStandardAnalyzer, calculate_retention_index
 from deconvolution import Deconvoluter
 from msp_parser import parse_msp
-
-# Page configuration
-st.set_page_config(page_title="GC-MS Viewer", layout="wide")
-
+from identification import LibraryMatcher
 
 # --- THEME DEFINITIONS ---
 THEMES = {
@@ -181,6 +182,26 @@ st.markdown(f"""
         div[data-baseweb="tooltip"] > div, div[data-baseweb="popover"] > div {{
             background-color: {theme['bg_color']} !important;
             color: {theme['text_color']} !important;
+        }}
+
+        /* Sidebar Toggle Button Visibility on Dark Themes */
+        [data-testid="collapsedControl"] {{
+            background-color: {theme['secondary_bg_color']} !important;
+            color: {theme['accent_color']} !important;
+            border: 1px solid {theme['accent_color']} !important;
+            opacity: 0.8 !important;
+            border-radius: 50% !important;
+            box-shadow: 0 0 5px rgba(0,0,0,0.5) !important;
+            transition: all 0.2s ease-in-out !important;
+        }}
+        [data-testid="collapsedControl"]:hover {{
+            opacity: 1.0 !important;
+            transform: scale(1.1) !important;
+            box-shadow: 0 0 8px {theme['accent_color']} !important;
+        }}
+        [data-testid="collapsedControl"] svg {{
+            fill: {theme['accent_color']} !important;
+            stroke: {theme['accent_color']} !important;
         }}
 
 
@@ -458,6 +479,29 @@ if 'id_reverse_score' not in st.session_state:
     st.session_state['id_reverse_score'] = 850
 if 'id_library_choice' not in st.session_state:
     st.session_state['id_library_choice'] = "Global library"
+if 'sidebar_collapsed_flag' not in st.session_state:
+    st.session_state['sidebar_collapsed_flag'] = False
+if 'library_matcher' not in st.session_state:
+    st.session_state['library_matcher'] = None
+if 'explicit_comp_id' not in st.session_state:
+    st.session_state['explicit_comp_id'] = None
+if 'last_clicked_rt' not in st.session_state:
+    st.session_state['last_clicked_rt'] = None
+if 'last_selected_row' not in st.session_state:
+    st.session_state['last_selected_row'] = None
+
+# Cache the library matcher to avoid rebuilding the sparse matrix
+@st.cache_resource
+def get_library_matcher(lib_path):
+    if not os.path.exists(lib_path):
+        return None
+    df = pd.read_pickle(lib_path)
+    return LibraryMatcher(df)
+
+# Initialize matcher if needed
+if st.session_state['library_matcher'] is None and st.session_state['id_library_choice'] == "Global library":
+    lib_path = "MassSpecLibs/global_MS_lib.pkl"
+    st.session_state['library_matcher'] = get_library_matcher(lib_path)
 
 def run_pipeline(loader_key=None):
     """
@@ -740,11 +784,11 @@ with st.sidebar:
     
     # DEBUG LOADER FOR AUTOMATED TESTING
     if st.button("Load Linda CDF (Debug)"):
-        with open("TestData/lg_6_194.CDF", "rb") as f:
+        with open("linda_nt080-b_5.CDF", "rb") as f:
             class DummyFile:
                 def __init__(self, data):
                     self.data = data
-                    self.name = "TestData/lg_6_194.CDF"
+                    self.name = "linda_nt080-b_5.CDF"
                 def getvalue(self):
                     return self.data
             uploaded_file = DummyFile(f.read())
@@ -784,6 +828,9 @@ with st.sidebar:
                 st.session_state['selected_scan_idx'] = 0 
                 st.session_state['zoom_uid'] = str(uuid.uuid4()) # Reset zoom on new file 
                 
+                # Flag to collapse sidebar and trigger a full rerun to apply set_page_config
+                st.session_state['sidebar_collapsed_flag'] = True
+                
                 # Update cutoff end to max RT
                 try:
                     rt, _ = loader.get_tic()
@@ -807,6 +854,9 @@ with st.sidebar:
                      with st.spinner("Processing (Compression + Cutoffs)..."):
                         # Run pipeline
                         run_pipeline('loader')
+                        
+                # Rerun now so the sidebar collapse takes effect
+                st.rerun()
 
 
 
@@ -1057,25 +1107,51 @@ with col_main:
                      st.session_state['selected_scan_idx'] = int(idx)
                      st.session_state['slider_scan_idx'] = int(idx)
                      
+                     # Sync with components table if click matches a peak RT closely
+                     if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
+                         # Threshold for RT match (e.g., 0.05 min)
+                         diffs = np.abs(loader.deconv_df['RT'] / 60.0 - clicked_rt)
+                         if diffs.min() <= 0.05:
+                             matched_row_idx = int(diffs.argmin())
+                             # Set our custom explicit selection state
+                             st.session_state['explicit_comp_id'] = loader.deconv_df.iloc[matched_row_idx]['Peak_ID']
+                         else:
+                             st.session_state['explicit_comp_id'] = None
+                            
+                     st.session_state['last_clicked_rt'] = clicked_rt
+                     st.rerun()
+                            
+         # Listen for table clicks and update explicit_comp_id
         if "components_df" in st.session_state:
             comp_state = st.session_state["components_df"]
             if isinstance(comp_state, dict) and "selection" in comp_state and comp_state["selection"]["rows"]:
                 selected_row_idx = comp_state["selection"]["rows"][0]
-                if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
-                    if selected_row_idx < len(loader.deconv_df):
-                        target_scan = int(loader.deconv_df.iloc[selected_row_idx]['Scan_Index'])
-                        if target_scan != st.session_state['selected_scan_idx']:
-                             st.session_state['selected_scan_idx'] = target_scan
-                             st.session_state['slider_scan_idx'] = target_scan
+                
+                # Only update if the row selection changed manually (not just persisting across reruns)
+                if selected_row_idx != st.session_state.get('last_selected_row'):
+                    st.session_state['last_selected_row'] = selected_row_idx
+                    if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
+                        if selected_row_idx < len(loader.deconv_df):
+                            target_scan = int(loader.deconv_df.iloc[selected_row_idx]['Scan_Index'])
+                            if target_scan != st.session_state['selected_scan_idx']:
+                                 st.session_state['selected_scan_idx'] = target_scan
+                                 st.session_state['slider_scan_idx'] = target_scan
+                                 
+                            # Sync explicit ID from manual table click
+                            st.session_state['explicit_comp_id'] = loader.deconv_df.iloc[selected_row_idx]['Peak_ID']
         
-        # --- Upper Section: TIC ---
-        title_text = f"TIC - {st.session_state['file_name']}"
-        if st.session_state['file_name_compare']:
-            title_text += f" vs {st.session_state['file_name_compare']}"
+        # Split layout for TIC and Table - making TIC 70% and Table 30%
+        col_tic, col_table = st.columns([7, 3])
+        
+        with col_tic:
+            # --- Upper Section: TIC ---
+            title_text = f"TIC - {st.session_state['file_name']}"
+            if st.session_state['file_name_compare']:
+                title_text += f" vs {st.session_state['file_name_compare']}"
+                
+            st.subheader(title_text)
             
-        st.subheader(title_text)
-        
-        st.markdown("**Click on a point in the chart below to select a scan.**")
+            st.markdown("**Click on a point in the chart below to select a scan.**")
     
 
         # Create interactive TIC plot
@@ -1220,11 +1296,23 @@ with col_main:
                     drawn_peak_count += 1
             
             # Also keep the apex markers for tooltips
+            # Highlight the currently selected component
+            selected_comp_id = None
+            if "components_df" in st.session_state:
+                comp_state = st.session_state["components_df"]
+                if isinstance(comp_state, dict) and "selection" in comp_state and comp_state["selection"]["rows"]:
+                    selected_row_idx = comp_state["selection"]["rows"][0]
+                    if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty and selected_row_idx < len(loader.deconv_df):
+                        selected_comp_id = loader.deconv_df.iloc[selected_row_idx]['Peak_ID']
+
+            marker_colors = ['red' if txt == selected_comp_id else 'rgba(255,255,255,0.8)' for txt in peak_texts]
+            marker_sizes = [15 if txt == selected_comp_id else 10 for txt in peak_texts]
+
             fig_tic.add_trace(go.Scattergl(
                 x=peak_rts,
                 y=peak_ints,
                 mode='markers',
-                marker=dict(symbol='triangle-down', size=10, color='rgba(255,255,255,0.8)', line=dict(color='black', width=1)), 
+                marker=dict(symbol='triangle-down', size=marker_sizes, color=marker_colors, line=dict(color='black', width=1)), 
                 name='Deconvoluted Peaks',
                 hovertext=peak_texts,
                 hoverinfo='text+x',
@@ -1263,7 +1351,7 @@ with col_main:
             uirevision=st.session_state.get('file_name', 'constant'), # Preserves zoom on rerun reliably
         )
         
-        st.plotly_chart(
+        col_tic.plotly_chart(
             fig_tic, 
             use_container_width=True,
             on_select="rerun",
@@ -1280,7 +1368,7 @@ with col_main:
              ri_val = calculate_retention_index(current_rt_val, st.session_state['ri_markers'])
     
         # Compact Slider Layout
-        col1, col2 = st.columns([2, 1])
+        col1, col2 = col_tic.columns([2, 1])
         with col1:
             manual_idx = st.slider(
                 "Select Scan Index (Primary)", 
@@ -1296,18 +1384,88 @@ with col_main:
         if manual_idx != st.session_state['selected_scan_idx']:
             st.session_state['selected_scan_idx'] = manual_idx
             st.rerun()
+            
+        with col_table:
+            # Add top margin to align with the chromatogram title
+            st.markdown("<div style='margin-top: 2rem;'></div>", unsafe_allow_html=True)
+            if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
+                n_components = len(loader.deconv_df)
+                st.markdown(f"#### Identified Components ({n_components})")
+                
+                # Prepare dataframe for selection
+                df_display = loader.deconv_df.copy()
+                df_display['RT (min)'] = df_display['RT'] / 60.0
+                if st.session_state['ri_markers']:
+                    df_display['RI'] = df_display['RT (min)'].apply(
+                        lambda x: calculate_retention_index(x, st.session_state['ri_markers'])
+                    )
+                else:
+                    df_display['RI'] = np.nan
+                    
+                df_viz = df_display[['Peak_ID', 'RT (min)', 'RI']].copy()
+                
+                # Format using column_config to ensure hiding decimals as requested
+                col_config = {
+                    "Peak_ID": st.column_config.Column("Peak_ID", disabled=True),
+                    "RT (min)": st.column_config.NumberColumn("RT (min)", format="%.2f", disabled=True),
+                    "RI": st.column_config.NumberColumn("RI", format="%d", disabled=True),
+                }
+
+                # Pandas Styler for alternating row colors based on theme
+                def highlight_rows(x):
+                    df_colors = pd.DataFrame('', index=x.index, columns=x.columns)
+                    # Use index position for alternating colors
+                    bg_col = theme['bg_color']
+                    blend_col = "rgba(100, 150, 255, 0.08)"
+                    for i in range(len(x)):
+                        if i % 2 == 0:
+                            # Subtle bluish overlay for alternating rows
+                            css = f"background-color: {bg_col}; background-image: linear-gradient({blend_col}, {blend_col}); color: {theme['text_color']}; border: none;"
+                        else:
+                            # Base
+                            css = f"background-color: {bg_col}; color: {theme['text_color']}; border: none;"
+                        df_colors.iloc[i] = css
+                    return df_colors
+                
+                # Apply header styling
+                header_props = [
+                    ('background-color', theme['secondary_bg_color']),
+                    ('color', theme['accent_color']),
+                    ('font-weight', 'bold'),
+                    ('font-size', '1.1em'),
+                    ('border-bottom', f"2px solid {theme['accent_color']}")
+                ]
+                
+                styled_df = df_viz.style.apply(highlight_rows, axis=None).set_table_styles([{'selector': 'th', 'props': header_props}, {'selector': 'td', 'props': [('border', 'none')]}])
+
+                # Wrapped in a div for tighter constraint handling
+                st.markdown("<div style='max-height: 400px; overflow-y: auto;'>", unsafe_allow_html=True)
+                st.dataframe(
+                    styled_df,
+                    use_container_width=True,
+                    height=250, # Set lower fixed height to avoid overlap
+                    hide_index=True,
+                    column_config=col_config,
+                    key="components_df",
+                    on_select="rerun",
+                    selection_mode="single-row"
+                )
+                st.markdown("</div>", unsafe_allow_html=True)
+            else:
+                st.markdown("#### Identified Components")
+                st.info("No components deconvoluted yet.")
         
         # --- Lower Section: Mass Spectrum ---
         current_scan_idx = st.session_state['selected_scan_idx']
         current_rt = rt[current_scan_idx]
-        
-        header_text = f"Mass Spectrum at {current_rt:.2f} min"
-        if ri_val is not None:
-            header_text += f"; RI = {ri_val:.0f}"
-            
-        col_ms, col_list = st.columns([7, 3])
+        # Split layout for MS and Potential IDs Table - making MS 70% and Table 30%
+        col_ms, col_ids = st.columns([7, 3])
         
         with col_ms:
+            header_text = f"Mass Spectrum at {current_rt:.2f} min"
+            if ri_val is not None:
+                header_text += f"; RI = {ri_val:.0f}"
+                
             st.subheader(header_text)
             fig_ms = go.Figure()
     
@@ -1390,96 +1548,86 @@ with col_main:
             
             add_spectrum_trace(loader_compare, int(idx_c), theme['secondary_line'], st.session_state['file_name_compare'])
     
-        fig_ms.update_layout(
-            paper_bgcolor=theme['paper_bg'],
-            plot_bgcolor=theme['plot_bg'],
-            font=dict(color=theme['text_color']),
-            xaxis=dict(
-                title="m/z", 
-                gridcolor=theme['grid_color'],
-                zerolinecolor=theme['grid_color']
-            ),
-            yaxis=dict(
-                title="Relative Intensity (%)", 
-                range=[0, 120],
-                gridcolor=theme['grid_color'],
-                zerolinecolor=theme['grid_color']
-            ),
-            margin=dict(l=0, r=0, t=30, b=0),
-            height=250,
-            bargap=0,
-            barmode='overlay', # Overlay bars
-            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
-        )
-        
-        # FIX: Ensure col_ms implicitly renders the chart inside its block
         with col_ms:
+            fig_ms.update_layout(
+                paper_bgcolor=theme['paper_bg'],
+                plot_bgcolor=theme['plot_bg'],
+                font=dict(color=theme['text_color']),
+                xaxis=dict(
+                    title="m/z", 
+                    gridcolor=theme['grid_color'],
+                    zerolinecolor=theme['grid_color']
+                ),
+                yaxis=dict(
+                    title="Relative Intensity (%)", 
+                    range=[0, 120],
+                    gridcolor=theme['grid_color'],
+                    zerolinecolor=theme['grid_color']
+                ),
+                margin=dict(l=0, r=0, t=30, b=0),
+                height=250,
+                bargap=0,
+                barmode='overlay', # Overlay bars
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
+            )
+            
             st.plotly_chart(fig_ms, use_container_width=True, key="ms_chart")
-        
-        with col_list:
-            if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
-                n_components = len(loader.deconv_df)
-                st.markdown(f"#### Identified Components ({n_components})")
-                
-                # Prepare dataframe for selection
-                df_display = loader.deconv_df.copy()
-                df_display['RT (min)'] = df_display['RT'] / 60.0
-                if st.session_state['ri_markers']:
-                    df_display['RI'] = df_display['RT (min)'].apply(
-                        lambda x: calculate_retention_index(x, st.session_state['ri_markers'])
-                    )
-                else:
-                    df_display['RI'] = np.nan
+
+        with col_ids:
+            st.markdown("<div style='margin-top: 2rem;'></div>", unsafe_allow_html=True)
+            st.markdown("#### Potential IDs")
+            
+            matcher = st.session_state.get('library_matcher')
+            
+            # Use explicit_comp_id instead of just selected_comp_id from the table state
+            active_comp_id = st.session_state.get('explicit_comp_id')
+            
+            if active_comp_id and matcher and hasattr(loader, 'deconv_peaks') and loader.deconv_peaks:
+                # Find the spectrum for the selected component
+                comp_spectrum = None
+                for peak in loader.deconv_peaks:
+                    if peak['Peak_ID'] == active_comp_id:
+                        comp_spectrum = peak['Spectrum']
+                        break
+                        
+                if comp_spectrum is not None:
+                    mask_s = loader.mz_axis >= 39.0
+                    comp_mz = loader.mz_axis[mask_s]
+                    comp_int = comp_spectrum[mask_s]
                     
-                df_viz = df_display[['Peak_ID', 'RT (min)', 'RI']].copy()
-                
-                # Format using column_config to ensure hiding decimals as requested
-                col_config = {
-                    "Peak_ID": st.column_config.Column("Peak_ID", disabled=True),
-                    "RT (min)": st.column_config.NumberColumn("RT (min)", format="%.2f", disabled=True),
-                    "RI": st.column_config.NumberColumn("RI", format="%d", disabled=True),
-                }
-
-                # Pandas Styler for alternating row colors based on theme
-                def highlight_rows(x):
-                    df_colors = pd.DataFrame('', index=x.index, columns=x.columns)
-                    # Use index position for alternating colors
-                    bg_col = theme['bg_color']
-                    blend_col = "rgba(100, 150, 255, 0.08)"
-                    for i in range(len(x)):
-                        if i % 2 == 0:
-                            # Subtle bluish overlay for alternating rows
-                            css = f"background-color: {bg_col}; background-image: linear-gradient({blend_col}, {blend_col}); color: {theme['text_color']}; border: none;"
+                    if len(comp_mz) > 0 and np.max(comp_int) > 0:
+                        results_df = matcher.match_component(
+                            comp_mz, 
+                            comp_int,
+                            forward_threshold=st.session_state['id_forward_score'],
+                            reverse_threshold=st.session_state['id_reverse_score']
+                        )
+                        
+                        if not results_df.empty:
+                            # Select relevant columns to display
+                            display_cols = ['Name', 'Forward_Score', 'Reverse_Score']
+                            if 'CASNO' in results_df.columns:
+                                display_cols.insert(1, 'CASNO')
+                                
+                            res_display = results_df[display_cols].copy()
+                            
+                            st.markdown("<div style='max-height: 250px; overflow-y: auto;'>", unsafe_allow_html=True)
+                            st.dataframe(
+                                res_display,
+                                use_container_width=True,
+                                height=250,
+                                hide_index=True
+                            )
+                            st.markdown("</div>", unsafe_allow_html=True)
                         else:
-                            # Base
-                            css = f"background-color: {bg_col}; color: {theme['text_color']}; border: none;"
-                        df_colors.iloc[i] = css
-                    return df_colors
-                
-                # Apply header styling
-                header_props = [
-                    ('background-color', theme['secondary_bg_color']),
-                    ('color', theme['accent_color']),
-                    ('font-weight', 'bold'),
-                    ('font-size', '1.1em'),
-                    ('border-bottom', f"2px solid {theme['accent_color']}")
-                ]
-                
-                styled_df = df_viz.style.apply(highlight_rows, axis=None).set_table_styles([{'selector': 'th', 'props': header_props}, {'selector': 'td', 'props': [('border', 'none')]}])
-
-                st.dataframe(
-                    styled_df,
-                    use_container_width=True,
-                    height=210, # Match height to mass spectrum panel, slightly shorter
-                    hide_index=True,
-                    column_config=col_config,
-                    key="components_df",
-                    on_select="rerun",
-                    selection_mode="single-row"
-                )
+                            st.info("No matches found above thresholds.")
+                    else:
+                        st.info("Invalid spectrum for component.")
             else:
-                st.markdown("#### Identified Components")
-                st.info("No components deconvoluted yet.")
+                if not active_comp_id:
+                    st.info("Select a component to view potential IDs.")
+                elif not matcher:
+                    st.warning("Library matcher not loaded. Check library settings.")
 
     else:
         st.info("Please upload a CDF file to begin.")

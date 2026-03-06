@@ -2,8 +2,8 @@ import gzip
 import shutil
 import os
 
-in_file = r'c:\GIT projects\ChEvE\MassSpec libraries\inchikey_to_cas_dict.json'
-out_file = r'c:\GIT projects\ChEvE\MassSpec libraries\inchikey_to_cas_dict.json.gz'
+in_file = r'MassSpecLibs\inchikey_to_cas_dict.json'
+out_file = r'MassSpecLibs\inchikey_to_cas_dict.json.gz'
 
 print("Compressing JSON...")
 with open(in_file, 'rb') as f_in:

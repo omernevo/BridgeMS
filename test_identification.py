@@ -5,16 +5,20 @@ from identification import LibraryMatcher
 def test_library_matcher():
     # Create mock library
     lib_data = {
-        'Name': ['Compound A', 'Compound B', 'Compound C'],
+        'Name': ['Compound A', 'Compound B', 'Compound C', 'CoMpOuNd B', 'cOmpoUND A'],
         'mz': [
             np.array([50, 60, 70]), # A: 3 peaks
             np.array([50, 70]),     # B: subset of A
-            np.array([80, 90])      # C: completely different
+            np.array([80, 90]),     # C: completely different
+            np.array([50, 70]),     # Duplicate B (different case)
+            np.array([50, 60, 70])  # Duplicate A (different case)
         ],
         'intensity': [
             np.array([100, 50, 80]), 
             np.array([100, 80]),
-            np.array([100, 100])
+            np.array([100, 100]),
+            np.array([100, 80]),
+            np.array([100, 50, 80])
         ]
     }
     library_df = pd.DataFrame(lib_data)

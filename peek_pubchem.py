@@ -9,5 +9,5 @@ def peek_file(filename, n_lines=20):
             print(repr(line.strip()))
             
 if __name__ == '__main__':
-    peek_file(r'c:\GIT projects\ChEvE\MassSpec libraries\CASfinder\CID-InChI-Key.gz')
-    peek_file(r'c:\GIT projects\ChEvE\MassSpec libraries\CASfinder\CID-Synonym-filtered.gz')
+    peek_file(r'MassSpecLibs\CASfinder\CID-InChI-Key.gz')
+    peek_file(r'MassSpecLibs\CASfinder\CID-Synonym-filtered.gz')

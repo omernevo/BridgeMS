@@ -64,7 +64,8 @@ class LibraryMatcher:
         self.L_mask = csr_matrix((mask_data, (rows, cols)), shape=(num_entries, self.max_mz), dtype=np.float32)
 
     def match_component(self, comp_mz: np.ndarray, comp_int: np.ndarray, 
-                        forward_threshold: int = 800, reverse_threshold: int = 850) -> pd.DataFrame:
+                        forward_threshold: int = 800, reverse_threshold: int = 850,
+                        comp_ri: float = None, id_column: str = "DB5-like", ri_penalty: str = "standard") -> pd.DataFrame:
         """
         Compares a component's mass spectrum against the library and returns potential IDs.
         
@@ -73,10 +74,12 @@ class LibraryMatcher:
             comp_int: Numpy array of intensities for the component.
             forward_threshold: Minimum forward cosine score (0-999) to keep.
             reverse_threshold: Minimum reverse cosine score (0-999) to keep.
+            comp_ri: The Retention Index of the sample component (can be None).
+            id_column: The active phase column list to check RI against (e.g. 'DB5-like').
+            ri_penalty: Tolerance strictness: "light", "standard", "heavy", or "None".
             
         Returns:
-            Pandas DataFrame of library entries that meet both thresholds, 
-            sorted by Forward_Score descending.
+            Pandas DataFrame of library entries that meet both thresholds and RI tolerance.
         """
         if len(comp_mz) == 0 or len(comp_int) == 0:
             return pd.DataFrame()
@@ -134,4 +137,126 @@ class LibraryMatcher:
         # Sort by Forward_Score descending
         results = results.sort_values(by='Forward_Score', ascending=False).reset_index(drop=True)
         
-        return results
+        # Remove duplicates based on exact name (case-insensitive)
+        if 'Name' in results.columns:
+            # normalize spaces
+            results['_TempName'] = results['Name'].astype(str).str.lower().str.strip()
+            import re
+            results['_TempName'] = results['_TempName'].apply(lambda x: re.sub(r'\s+', ' ', x))
+            
+            # Merge RI data for duplicates before dropping
+            dup_mask = results.duplicated(subset=['_TempName'], keep=False)
+            if dup_mask.any():
+                ri_cols = [c for c in results.columns if str(c).endswith('-like')]
+                for name, group_idx in results[dup_mask].groupby('_TempName').groups.items():
+                    first_idx = min(group_idx)
+                    for ri_col in ri_cols:
+                        merged_ris = []
+                        for idx in group_idx:
+                            val = results.at[idx, ri_col]
+                            if isinstance(val, list):
+                                merged_ris.extend(val)
+                            elif pd.notna(val):
+                                merged_ris.append(val)
+                        if merged_ris:
+                            valid_ris = []
+                            for x in merged_ris:
+                                if pd.notna(x):
+                                    try:
+                                        valid_ris.append(float(x))
+                                    except (ValueError, TypeError):
+                                        pass
+                            if valid_ris:
+                                cleaned_ris = sorted(list(set(valid_ris)))
+                                if results[ri_col].dtype != 'object':
+                                    results[ri_col] = results[ri_col].astype('object')
+                                results.at[first_idx, ri_col] = cleaned_ris
+                                
+            results = results.drop_duplicates(subset=['_TempName']).drop(columns=['_TempName'])
+            
+        # Remove duplicates based on CAS number
+        if 'CAS' in results.columns:
+            # Drop duplicates but leave rows with no valid CAS alone
+            is_valid_cas = (
+                results['CAS'].notna() & 
+                (results['CAS'].astype(str).str.strip() != '') & 
+                (results['CAS'].astype(str).str.strip().str.lower() != 'n/a') &
+                (results['CAS'].astype(str).str.strip().str.lower() != 'nan') &
+                (results['CAS'].astype(str).str.strip().str.lower() != '<na>')
+            )
+            # Find duplicate CAS indices among the valid ones
+            valid_cas_df = results[is_valid_cas]
+            
+            # Merge RI data for duplicates before dropping
+            dup_cas_mask = valid_cas_df.duplicated(subset=['CAS'], keep=False)
+            if dup_cas_mask.any():
+                ri_cols = [c for c in results.columns if str(c).endswith('-like')]
+                for cas, group_idx in valid_cas_df[dup_cas_mask].groupby('CAS').groups.items():
+                    first_idx = min(group_idx)
+                    for ri_col in ri_cols:
+                        merged_ris = []
+                        for idx in group_idx:
+                            val = results.at[idx, ri_col]
+                            if isinstance(val, list):
+                                merged_ris.extend(val)
+                            elif pd.notna(val):
+                                merged_ris.append(val)
+                        if merged_ris:
+                            valid_ris = []
+                            for x in merged_ris:
+                                if pd.notna(x):
+                                    try:
+                                        valid_ris.append(float(x))
+                                    except (ValueError, TypeError):
+                                        pass
+                            if valid_ris:
+                                cleaned_ris = sorted(list(set(valid_ris)))
+                                if results[ri_col].dtype != 'object':
+                                    results[ri_col] = results[ri_col].astype('object')
+                                results.at[first_idx, ri_col] = cleaned_ris
+                                
+            dup_cas_idx = valid_cas_df[valid_cas_df.duplicated(subset=['CAS'])].index
+            results = results.drop(index=dup_cas_idx)
+            
+        # 6. Apply RI Filtering
+        results['RI Verified'] = "No RI to verify"
+        
+        if comp_ri is not None and ri_penalty and str(ri_penalty).lower() != "none":
+            # Determine base tolerance
+            penalty_map = {
+                "light": 40.0,
+                "standard": 20.0,
+                "heavy": 10.0
+            }
+            base_tol = penalty_map.get(str(ri_penalty).lower(), 20.0)
+            
+            # Apply early elution factor: +20% (x1.2) at beginning, dropping to 0 (x1.0) around RI = 800
+            early_factor = 1.0 + max(0.0, 0.2 * (800.0 - comp_ri) / 800.0)
+            adjusted_tolerance = base_tol * early_factor
+            
+            if id_column in results.columns:
+                indices_to_drop = []
+                
+                # We need to iterate over results because we are editing elements
+                for idx_label in results.index:
+                    ri_list = results.at[idx_label, id_column]
+                    
+                    if isinstance(ri_list, list) and len(ri_list) > 0:
+                        # Clean out completely invalid RI values (NaNs, strings, etc.) just in case
+                        valid_ris = [float(x) for x in ri_list if pd.notna(x)]
+                        
+                        if valid_ris:
+                            min_ri = np.min(valid_ris)
+                            max_ri = np.max(valid_ris)
+                            
+                            # Check if component RI falls within the allowed tolerance of [min, max]
+                            if (comp_ri >= (min_ri - adjusted_tolerance)) and (comp_ri <= (max_ri + adjusted_tolerance)):
+                                results.at[idx_label, 'RI Verified'] = "Yes"
+                            else:
+                                # RI is outside the tolerance window; exclude candidate
+                                indices_to_drop.append(idx_label)
+                                
+                if indices_to_drop:
+                    results = results.drop(index=indices_to_drop)
+            
+        return results.reset_index(drop=True)

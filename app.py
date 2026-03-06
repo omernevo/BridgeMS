@@ -498,6 +498,11 @@ def get_library_matcher(lib_path):
     df = pd.read_pickle(lib_path)
     return LibraryMatcher(df)
 
+if 'cache_cleared_v2' not in st.session_state:
+    get_library_matcher.clear()
+    st.session_state['library_matcher'] = None
+    st.session_state['cache_cleared_v2'] = True
+
 # Initialize matcher if needed
 if st.session_state['library_matcher'] is None and st.session_state['id_library_choice'] == "Global library":
     lib_path = "MassSpecLibs/global_MS_lib.pkl"
@@ -601,7 +606,19 @@ def find_major_peaks(mz, intensity, threshold=1.0, distance=10.0):
 # Cache the library load to avoid reloading on every interaction
 @st.cache_data
 def load_global_library(path):
-    return pd.read_pickle(path)
+    df = pd.read_pickle(path)
+    
+    def calc_mean(lst):
+        if isinstance(lst, list) and len(lst) > 0:
+            return round(sum(lst) / len(lst), 1)
+        return ""
+        
+    for col in ['DB1-like', 'DB5-like', 'DBWax-like']:
+        if col in df.columns:
+            new_col = f"{col.split('-')[0]} RI"
+            df[new_col] = df[col].apply(calc_mean)
+            
+    return df
 
 @st.dialog("Library Viewer", width="large")
 def view_library_dialog(library_choice, theme):
@@ -664,8 +681,8 @@ def view_library_dialog(library_choice, theme):
                 st.markdown("### Entries")
                 st.write(f"{len(df)} entries")
                 
-                # Order as requested: Name, CAS, InChiKey, Formula
-                display_cols = ['Name', 'CAS', 'InChiKey', 'Formula']
+                # Order as requested: Name, CAS, RI averages, InChiKey, Formula
+                display_cols = ['Name', 'CAS', 'DB1 RI', 'DB5 RI', 'DBWax RI', 'InChiKey', 'Formula']
                 # Ensure columns exist to avoid KeyError if library is missing some
                 actual_cols = [c for c in display_cols if c in df.columns]
                 display_df = df[actual_cols]
@@ -699,6 +716,12 @@ def view_library_dialog(library_choice, theme):
                     
                     st.write(f"**Name:** {record.get('Name', 'Unknown')}")
                     st.write(f"**Formula:** {record.get('Formula', 'N/A')} | **MW:** {record.get('MW', 'N/A')} | **CAS:** {record.get('CAS', 'N/A')}")
+                    
+                    # Display RI info
+                    db1_ri = record.get('DB1 RI', '')
+                    db5_ri = record.get('DB5 RI', '')
+                    wax_ri = record.get('DBWax RI', '')
+                    st.write(f"**Average RIs** — DB-1: {db1_ri} | DB-5: {db5_ri} | DB-Wax: {wax_ri}")
                     
                     mz_array = record.get('mz')
                     int_array = record.get('intensity')
@@ -808,7 +831,7 @@ with st.sidebar:
                 
                 # Analyze!
                 with st.spinner("Analyzing Alkane Standard..."):
-                    analyzer = AlkaneStandardAnalyzer("MassSpec libraries/alkanes.MSP")
+                    analyzer = AlkaneStandardAnalyzer("MassSpecLibs/alkanes.MSP")
                     markers = analyzer.identify_alkanes(std_loader)
                     st.session_state['ri_markers'] = markers
                     if markers:
@@ -1042,8 +1065,8 @@ with col_analysis:
 
         st.session_state['id_column'] = st.selectbox(
             "Column",
-            ["DB1-like", "DB5-like", "DB-WAX-like"],
-            index=["DB1-like", "DB5-like", "DB-WAX-like"].index(st.session_state['id_column']),
+            ["DB1-like", "DB5-like", "DBWax-like"],
+            index=["DB1-like", "DB5-like", "DBWax-like"].index(st.session_state['id_column']),
             help="Select the column type used for analysis. Used for RI calculation."
         )
 
@@ -1125,20 +1148,22 @@ with col_main:
         if "components_df" in st.session_state:
             comp_state = st.session_state["components_df"]
             if isinstance(comp_state, dict) and "selection" in comp_state and comp_state["selection"]["rows"]:
-                selected_row_idx = comp_state["selection"]["rows"][0]
+                display_row_idx = comp_state["selection"]["rows"][0]
                 
                 # Only update if the row selection changed manually (not just persisting across reruns)
-                if selected_row_idx != st.session_state.get('last_selected_row'):
-                    st.session_state['last_selected_row'] = selected_row_idx
+                if display_row_idx != st.session_state.get('last_selected_row'):
+                    st.session_state['last_selected_row'] = display_row_idx
                     if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
-                        if selected_row_idx < len(loader.deconv_df):
-                            target_scan = int(loader.deconv_df.iloc[selected_row_idx]['Scan_Index'])
+                        mapping = st.session_state.get('df_viz_mapping', [])
+                        if display_row_idx < len(mapping):
+                            orig_idx = mapping[display_row_idx]
+                            target_scan = int(loader.deconv_df.iloc[orig_idx]['Scan_Index'])
                             if target_scan != st.session_state['selected_scan_idx']:
                                  st.session_state['selected_scan_idx'] = target_scan
                                  st.session_state['slider_scan_idx'] = target_scan
                                  
                             # Sync explicit ID from manual table click
-                            st.session_state['explicit_comp_id'] = loader.deconv_df.iloc[selected_row_idx]['Peak_ID']
+                            st.session_state['explicit_comp_id'] = loader.deconv_df.iloc[orig_idx]['Peak_ID']
         
         # Split layout for TIC and Table - making TIC 70% and Table 30%
         col_tic, col_table = st.columns([7, 3])
@@ -1297,13 +1322,7 @@ with col_main:
             
             # Also keep the apex markers for tooltips
             # Highlight the currently selected component
-            selected_comp_id = None
-            if "components_df" in st.session_state:
-                comp_state = st.session_state["components_df"]
-                if isinstance(comp_state, dict) and "selection" in comp_state and comp_state["selection"]["rows"]:
-                    selected_row_idx = comp_state["selection"]["rows"][0]
-                    if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty and selected_row_idx < len(loader.deconv_df):
-                        selected_comp_id = loader.deconv_df.iloc[selected_row_idx]['Peak_ID']
+            selected_comp_id = st.session_state.get('explicit_comp_id')
 
             marker_colors = ['red' if txt == selected_comp_id else 'rgba(255,255,255,0.8)' for txt in peak_texts]
             marker_sizes = [15 if txt == selected_comp_id else 10 for txt in peak_texts]
@@ -1404,6 +1423,20 @@ with col_main:
                     
                 df_viz = df_display[['Peak_ID', 'RT (min)', 'RI']].copy()
                 
+                # Reorder so selected peak is at the top
+                selected_comp_id = st.session_state.get('explicit_comp_id')
+                if selected_comp_id:
+                    df_viz['_orig_idx'] = df_viz.index
+                    is_selected = df_viz['Peak_ID'] == selected_comp_id
+                    if is_selected.any():
+                        df_viz = pd.concat([df_viz[is_selected], df_viz[~is_selected]]).reset_index(drop=True)
+                else:
+                    df_viz['_orig_idx'] = df_viz.index
+                
+                # Save original indexing to map clicks back correctly
+                st.session_state['df_viz_mapping'] = df_viz['_orig_idx'].tolist()
+                df_viz = df_viz.drop(columns=['_orig_idx'])
+                
                 # Format using column_config to ensure hiding decimals as requested
                 col_config = {
                     "Peak_ID": st.column_config.Column("Peak_ID", disabled=True),
@@ -1458,6 +1491,62 @@ with col_main:
         # --- Lower Section: Mass Spectrum ---
         current_scan_idx = st.session_state['selected_scan_idx']
         current_rt = rt[current_scan_idx]
+        # Look for potential ID selection in session state FIRST to plot it in the main MS figure
+        library_match_mz = None
+        library_match_int = None
+        library_match_name = None
+        active_comp_id = st.session_state.get('explicit_comp_id')
+        matcher = st.session_state.get('library_matcher')
+        
+        # We need to recreate the matching logic briefly to find the matching row if one was selected
+        if active_comp_id and matcher and hasattr(loader, 'deconv_peaks') and loader.deconv_peaks:
+            comp_spectrum = None
+            for peak in loader.deconv_peaks:
+                if peak['Peak_ID'] == active_comp_id:
+                    comp_spectrum = peak['Spectrum']
+                    break
+                    
+            if comp_spectrum is not None:
+                mask_s = loader.mz_axis >= 39.0
+                comp_mz = loader.mz_axis[mask_s]
+                comp_int = comp_spectrum[mask_s]
+                
+                if len(comp_mz) > 0 and np.max(comp_int) > 0:
+                    results_df = matcher.match_component(
+                        comp_mz, 
+                        comp_int,
+                        forward_threshold=st.session_state['id_forward_score'],
+                        reverse_threshold=st.session_state['id_reverse_score'],
+                        comp_ri=peak.get('RI', None),
+                        id_column=st.session_state.get('id_column', 'DB5-like'),
+                        ri_penalty=st.session_state.get('id_ri_penalty', 'standard')
+                    )
+                    
+                    if not results_df.empty:
+                        # Check session state for selection
+                        pot_ids_state = st.session_state.get("potential_ids_df")
+                        if isinstance(pot_ids_state, dict) and "selection" in pot_ids_state and pot_ids_state["selection"]["rows"]:
+                            sel_idx = pot_ids_state["selection"]["rows"][0]
+                            # Same index reconstruction as col_ids uses
+                            display_cols = ['Name', 'Forward_Score', 'Reverse_Score', 'RI Verified']
+                            if 'CASNO' in results_df.columns:
+                                display_cols.insert(1, 'CASNO')
+                            res_display = results_df[display_cols].copy()
+                            res_display['_original_idx'] = res_display.index
+                            res_display = res_display.reset_index(drop=True)
+                            
+                            try:
+                                orig_idx = res_display.iloc[sel_idx]['_original_idx']
+                                lib_record = results_df.loc[orig_idx]
+                                lib_mz = lib_record.get('mz')
+                                lib_int = lib_record.get('intensity')
+                                if isinstance(lib_mz, np.ndarray) and len(lib_mz) > 0 and isinstance(lib_int, np.ndarray) and len(lib_int) > 0:
+                                    library_match_mz = lib_mz
+                                    library_match_int = lib_int
+                                    library_match_name = lib_record.get('Name', 'Unknown')
+                            except IndexError:
+                                pass # In case selection goes out of bounds during rerun
+
         # Split layout for MS and Potential IDs Table - making MS 70% and Table 30%
         col_ms, col_ids = st.columns([7, 3])
         
@@ -1470,7 +1559,7 @@ with col_main:
             fig_ms = go.Figure()
     
         # Function to Process and Add Trace
-        def add_spectrum_trace(loader_obj, scan_idx, color, name, show_legend=True):
+        def add_spectrum_trace(loader_obj, scan_idx, color, name, show_legend=True, flip=False):
             try:
                 mz_s, intensity_s = loader_obj.get_spectrum(scan_idx)
                 
@@ -1486,27 +1575,40 @@ with col_main:
                 max_int_s = np.max(intensity_s)
                 rel_intensity_s = (intensity_s / max_int_s * 100) if max_int_s > 0 else intensity_s
                 
+                if flip:
+                    y_vals = -rel_intensity_s
+                    hovertext = [f"m/z: {m:.1f}<br>Rel: {r:.1f}%" for m, r in zip(mz_s, rel_intensity_s)]
+                    text_y = y_vals
+                    text_pos = 'bottom center'
+                else:
+                    y_vals = rel_intensity_s
+                    hovertext = [f"m/z: {m:.1f}<br>Rel: {r:.1f}%" for m, r in zip(mz_s, y_vals)]
+                    text_y = y_vals
+                    text_pos = 'top center'
+                
                 # Spectrum
                 fig_ms.add_trace(go.Bar(
                     x=mz_s, 
-                    y=rel_intensity_s, 
+                    y=y_vals, 
                     name=name, 
                     marker_color=color,
                     width=0.4, 
                     opacity=0.6 if loader_compare else 1.0, # Transparency if overlaying
-                    hovertext=[f"m/z: {m:.1f}<br>Rel: {r:.1f}%" for m, r in zip(mz_s, rel_intensity_s)],
+                    hovertext=hovertext,
                     showlegend=show_legend
                 ))
                 
                 # Labels
                 p_mz, p_int, p_lbl = find_major_peaks(mz_s, rel_intensity_s, threshold=1.0, distance=10.0)
                 if p_mz:
+                    # flip labels if needed
+                    lbl_y = [-i for i in p_int] if flip else p_int
                     fig_ms.add_trace(go.Scatter(
                         x=p_mz,
-                        y=p_int,
+                        y=lbl_y,
                         mode='text',
                         text=p_lbl,
-                        textposition='top center',
+                        textposition=text_pos,
                         textfont=dict(size=11, color=color),
                         hoverinfo='skip',
                         showlegend=False
@@ -1547,7 +1649,34 @@ with col_main:
             idx_c = (np.abs(rt_c - current_rt)).argmin()
             
             add_spectrum_trace(loader_compare, int(idx_c), theme['secondary_line'], st.session_state['file_name_compare'])
-    
+
+        # Add Library Match Spectrum (Flipped downwards)
+        if library_match_mz is not None and library_match_int is not None:
+             rel_lib_int = (library_match_int / np.max(library_match_int)) * 100
+             fig_ms.add_trace(go.Bar(
+                x=library_match_mz,
+                y=-rel_lib_int,
+                name=f"Library ({library_match_name})",
+                marker_color=theme['secondary_line'],
+                width=0.4,
+                opacity=0.8,
+                hovertext=[f"Lib m/z: {m:.1f}<br>Rel: {r:.1f}%" for m, r in zip(library_match_mz, rel_lib_int)],
+                showlegend=True
+            ))
+             
+             p_mz, p_int, p_lbl = find_major_peaks(library_match_mz, rel_lib_int, threshold=1.0, distance=10.0)
+             if p_mz:
+                fig_ms.add_trace(go.Scatter(
+                    x=p_mz,
+                    y=[-i for i in p_int],
+                    mode='text',
+                    text=p_lbl,
+                    textposition='bottom center',
+                    textfont=dict(size=11, color=theme['secondary_line']),
+                    hoverinfo='skip',
+                    showlegend=False
+                ))
+
         with col_ms:
             fig_ms.update_layout(
                 paper_bgcolor=theme['paper_bg'],
@@ -1560,7 +1689,9 @@ with col_main:
                 ),
                 yaxis=dict(
                     title="Relative Intensity (%)", 
-                    range=[0, 120],
+                    range=[-120 if library_match_mz is not None else 0, 120],
+                    tickvals=[-100, -50, 0, 50, 100],
+                    ticktext=["100", "50", "0", "50", "100"] if library_match_mz is not None else None,
                     gridcolor=theme['grid_color'],
                     zerolinecolor=theme['grid_color']
                 ),
@@ -1571,19 +1702,21 @@ with col_main:
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1)
             )
             
+            if library_match_mz is not None:
+                 fig_ms.add_hline(y=0, line_color=theme['grid_color'], line_width=1)
+            
             st.plotly_chart(fig_ms, use_container_width=True, key="ms_chart")
 
         with col_ids:
             st.markdown("<div style='margin-top: 2rem;'></div>", unsafe_allow_html=True)
             st.markdown("#### Potential IDs")
             
-            matcher = st.session_state.get('library_matcher')
-            
             # Use explicit_comp_id instead of just selected_comp_id from the table state
-            active_comp_id = st.session_state.get('explicit_comp_id')
-            
+            # active_comp_id and matcher already extracted above
             if active_comp_id and matcher and hasattr(loader, 'deconv_peaks') and loader.deconv_peaks:
                 # Find the spectrum for the selected component
+                # We already did this above, but need to re-fetch the dataframe purely for display
+                # We can reuse the same match call
                 comp_spectrum = None
                 for peak in loader.deconv_peaks:
                     if peak['Peak_ID'] == active_comp_id:
@@ -1600,23 +1733,39 @@ with col_main:
                             comp_mz, 
                             comp_int,
                             forward_threshold=st.session_state['id_forward_score'],
-                            reverse_threshold=st.session_state['id_reverse_score']
+                            reverse_threshold=st.session_state['id_reverse_score'],
+                            comp_ri=peak.get('RI', None),
+                            id_column=st.session_state.get('id_column', 'DB5-like'),
+                            ri_penalty=st.session_state.get('id_ri_penalty', 'standard')
                         )
                         
                         if not results_df.empty:
                             # Select relevant columns to display
-                            display_cols = ['Name', 'Forward_Score', 'Reverse_Score']
+                            display_cols = ['Name', 'Forward_Score', 'Reverse_Score', 'RI Verified']
                             if 'CASNO' in results_df.columns:
                                 display_cols.insert(1, 'CASNO')
                                 
+                            # Keep track of original index to fetch the full row later
                             res_display = results_df[display_cols].copy()
+                            res_display['_original_idx'] = res_display.index
+                            res_display = res_display.reset_index(drop=True)
                             
                             st.markdown("<div style='max-height: 250px; overflow-y: auto;'>", unsafe_allow_html=True)
-                            st.dataframe(
+                            
+                            # Hide the _original_idx column from the UI
+                            column_config = {
+                                "_original_idx": None
+                            }
+                            
+                            event_ids = st.dataframe(
                                 res_display,
+                                on_select="rerun",
+                                selection_mode="single-row",
                                 use_container_width=True,
                                 height=250,
-                                hide_index=True
+                                hide_index=True,
+                                column_config=column_config,
+                                key="potential_ids_df"
                             )
                             st.markdown("</div>", unsafe_allow_html=True)
                         else:

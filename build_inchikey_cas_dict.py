@@ -4,9 +4,9 @@ import json
 from collections import defaultdict, Counter
 
 def build_dict():
-    synonym_file = r'c:\GIT projects\ChEvE\MassSpec libraries\CASfinder\CID-Synonym-filtered.gz'
-    inchikey_file = r'c:\GIT projects\ChEvE\MassSpec libraries\CASfinder\CID-InChI-Key.gz'
-    output_file = r'c:\GIT projects\ChEvE\MassSpec libraries\inchikey_to_cas_dict.json.gz'
+    synonym_file = r'MassSpecLibs\CASfinder\CID-Synonym-filtered.gz'
+    inchikey_file = r'MassSpecLibs\CASfinder\CID-InChI-Key.gz'
+    output_file = r'MassSpecLibs\inchikey_to_cas_dict.json.gz'
 
     cas_regex = re.compile(r'^\d{2,7}-\d{2}-\d$')
 

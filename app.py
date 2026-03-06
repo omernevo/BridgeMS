@@ -804,22 +804,29 @@ def load_cdf_file(uploaded_file):
 with st.sidebar:
     st.markdown("### Upload Data")
     uploaded_file = st.file_uploader("Primary File (CDF)", type=["cdf", "CDF"], key="primary_uploader")
-    
-    # DEBUG LOADER FOR AUTOMATED TESTING
-    if st.button("Load Linda CDF (Debug)"):
-        with open("linda_nt080-b_5.CDF", "rb") as f:
-            class DummyFile:
-                def __init__(self, data):
-                    self.data = data
-                    self.name = "linda_nt080-b_5.CDF"
-                def getvalue(self):
-                    return self.data
-            uploaded_file = DummyFile(f.read())
-            
     uploaded_file_compare = st.file_uploader("Compare File (Optional)", type=["cdf", "CDF"], key="compare_uploader")
-
-    
     uploaded_std = st.file_uploader("Standard Sample (Alkane)", type=["cdf", "CDF"], key="std_uploader")
+
+    # AUTO-LOAD TEST DATA
+    if 'auto_loaded' not in st.session_state:
+        import os
+        class DummyFile:
+            def __init__(self, path):
+                with open(path, "rb") as f:
+                    self.data = f.read()
+                self.name = os.path.basename(path)
+            def getvalue(self):
+                return self.data
+                
+        auto_file = "testdata/lg_6_194.CDF"
+        auto_std = "testdata/alkanestd_10.CDF"
+        
+        if os.path.exists(auto_file):
+            uploaded_file = DummyFile(auto_file)
+        if os.path.exists(auto_std):
+            uploaded_std = DummyFile(auto_std)
+            
+        st.session_state['auto_loaded'] = True
 
     # Load Standard File
     if uploaded_std is not None:
@@ -834,10 +841,14 @@ with st.sidebar:
                     analyzer = AlkaneStandardAnalyzer("MassSpecLibs/alkanes.MSP")
                     markers = analyzer.identify_alkanes(std_loader)
                     st.session_state['ri_markers'] = markers
-                    if markers:
-                        st.success(f"Identified {len(markers)} standards: {', '.join(markers.keys())}")
-                    else:
-                        st.warning("No alkane standards identified.")
+
+    # Persistent Display of Alkane Status
+    if st.session_state.get('std_filename'):
+        markers = st.session_state.get('ri_markers')
+        if markers:
+            st.success(f"Alkane Standard Active: {len(markers)} markers verified.")
+        else:
+            st.warning("Alkane Standard Active: but no markers identified.")
 
 
                         
@@ -1414,12 +1425,19 @@ with col_main:
                 # Prepare dataframe for selection
                 df_display = loader.deconv_df.copy()
                 df_display['RT (min)'] = df_display['RT'] / 60.0
-                if st.session_state['ri_markers']:
+                
+                # Inject RI calculation into both display table and peak dictionaries
+                if st.session_state.get('ri_markers'):
                     df_display['RI'] = df_display['RT (min)'].apply(
                         lambda x: calculate_retention_index(x, st.session_state['ri_markers'])
                     )
+                    # ALSO update the actual dictionaries so matcher.match_component() can find it!
+                    for p in loader.deconv_peaks:
+                        p['RI'] = calculate_retention_index(p['RT'] / 60.0, st.session_state['ri_markers'])
                 else:
                     df_display['RI'] = np.nan
+                    for p in loader.deconv_peaks:
+                        p.pop('RI', None)
                     
                 df_viz = df_display[['Peak_ID', 'RT (min)', 'RI']].copy()
                 

@@ -149,7 +149,7 @@ class LibraryMatcher:
             if dup_mask.any():
                 ri_cols = [c for c in results.columns if str(c).endswith('-like')]
                 for name, group_idx in results[dup_mask].groupby('_TempName').groups.items():
-                    first_idx = min(group_idx)
+                    first_idx = list(group_idx)[0]
                     for ri_col in ri_cols:
                         merged_ris = []
                         for idx in group_idx:
@@ -192,7 +192,7 @@ class LibraryMatcher:
             if dup_cas_mask.any():
                 ri_cols = [c for c in results.columns if str(c).endswith('-like')]
                 for cas, group_idx in valid_cas_df[dup_cas_mask].groupby('CAS').groups.items():
-                    first_idx = min(group_idx)
+                    first_idx = list(group_idx)[0]
                     for ri_col in ri_cols:
                         merged_ris = []
                         for idx in group_idx:
@@ -219,7 +219,10 @@ class LibraryMatcher:
             results = results.drop(index=dup_cas_idx)
             
         # 6. Apply RI Filtering
+        # 6. Apply RI Filtering
         results['RI Verified'] = "No RI to verify"
+        with open("ri_debug.txt", "a") as f:
+            f.write(f"Match Component Called: comp_ri={comp_ri} (type={type(comp_ri)}), penalty={ri_penalty}, col={id_column}, rows={len(results)}\n")
         
         if comp_ri is not None and ri_penalty and str(ri_penalty).lower() != "none":
             # Determine base tolerance

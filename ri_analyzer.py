@@ -325,7 +325,7 @@ def calculate_retention_index(current_rt, ri_markers):
     # Exact match?
     for nc, rt in parsed:
         if abs(rt - current_rt) < 0.001:
-            return nc * 1000
+            return nc * 100.0
     
     # Interpolation case
     for i in range(len(parsed) - 1):
@@ -395,9 +395,9 @@ def calculate_retention_index(current_rt, ri_markers):
         nc_prev = prev_alkane[0]
         
         try:
-           # Formula: ((RT(scan) - RT(prev))/(RT(next) - RT(prev)) + NC)*1000
+           # Formula: ((RT(scan) - RT(prev))/(RT(next) - RT(prev)) + NC)*100
            fraction = (rt_scan - rt_prev) / (rt_next - rt_prev)
-           ri = (fraction + nc_prev) * 1000
+           ri = (fraction + nc_prev) * 100.0
            return ri
         except ZeroDivisionError:
            return None

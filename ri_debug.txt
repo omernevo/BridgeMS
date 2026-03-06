@@ -1,0 +1,2 @@
+Match Component Called: comp_ri=1389.229856415346 (type=<class 'numpy.float64'>), penalty=standard, col=DB5-like, rows=8
+Match Component Called: comp_ri=1389.229856415346 (type=<class 'numpy.float64'>), penalty=standard, col=DB5-like, rows=8

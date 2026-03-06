@@ -304,9 +304,18 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=10):
         cas_raw = str(row.get('CAS', '')).strip()
         
         urls_to_try = []
+        inchikey = str(row.get('InChiKey', '')).strip()
+        
+        # 1. Highest Precision: InChIKey
+        if inchikey and inchikey != 'nan' and inchikey != 'None' and inchikey != 'N/A':
+            urls_to_try.append(f'https://webbook.nist.gov/cgi/cbook.cgi?InChI={inchikey}&Units=SI&Mask=2000')
+            
+        # 2. Medium Precision: CAS Number
         if cas_raw and cas_raw != 'nan' and cas_raw != 'None' and cas_raw != 'N/A':
             cas = cas_raw.replace('-', '')
             urls_to_try.append(f'https://webbook.nist.gov/cgi/cbook.cgi?ID=C{cas}&Units=SI&Mask=2000')
+            
+        # 3. Lowest Precision: Exact Name String
         if name and name != 'nan':
             encoded_name = urllib.parse.quote(name)
             urls_to_try.append(f'https://webbook.nist.gov/cgi/cbook.cgi?Name={encoded_name}&Units=SI&Mask=2000')

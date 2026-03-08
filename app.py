@@ -1141,7 +1141,7 @@ with col_main:
                      st.session_state['selected_scan_idx'] = int(idx)
                      st.session_state['slider_scan_idx'] = int(idx)
                      
-                     # Sync with components table if click matches a peak RT closely
+                     # Sync explicit ID from manual table click
                      if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
                          # Threshold for RT match (e.g., 0.05 min)
                          diffs = np.abs(loader.deconv_df['RT'] / 60.0 - clicked_rt)
@@ -1153,7 +1153,6 @@ with col_main:
                              st.session_state['explicit_comp_id'] = None
                             
                      st.session_state['last_clicked_rt'] = clicked_rt
-                     st.rerun()
                             
          # Listen for table clicks and update explicit_comp_id
         if "components_df" in st.session_state:
@@ -1375,7 +1374,6 @@ with col_main:
             margin=dict(l=0, r=0, t=30, b=0),
             height=250,
             hovermode="x", 
-            clickmode='event', 
             dragmode='zoom',
             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1),
             uirevision=st.session_state.get('file_name', 'constant'), # Preserves zoom on rerun reliably
@@ -1387,6 +1385,7 @@ with col_main:
             on_select="rerun",
             selection_mode="points",
             key="tic_chart",
+            theme=None,
             config={'scrollZoom': True, 'displayModeBar': True, 'doubleClick': 'reset'}
         )
     

@@ -224,42 +224,48 @@ class LibraryMatcher:
         with open("ri_debug.txt", "a") as f:
             f.write(f"Match Component Called: comp_ri={comp_ri} (type={type(comp_ri)}), penalty={ri_penalty}, col={id_column}, rows={len(results)}\n")
         
-        if comp_ri is not None and ri_penalty and str(ri_penalty).lower() != "none":
-            # Determine base tolerance
-            penalty_map = {
-                "light": 40.0,
-                "standard": 20.0,
-                "heavy": 10.0
-            }
-            base_tol = penalty_map.get(str(ri_penalty).lower(), 20.0)
+        if comp_ri is not None and id_column in results.columns:
+            penalty_active = ri_penalty and str(ri_penalty).lower() != "none"
+            adjusted_tolerance = 0.0
             
-            # Apply early elution factor: +20% (x1.2) at beginning, dropping to 0 (x1.0) around RI = 800
-            early_factor = 1.0 + max(0.0, 0.2 * (800.0 - comp_ri) / 800.0)
-            adjusted_tolerance = base_tol * early_factor
-            
-            if id_column in results.columns:
-                indices_to_drop = []
+            if penalty_active:
+                # Determine base tolerance
+                penalty_map = {
+                    "light": 40.0,
+                    "standard": 20.0,
+                    "heavy": 10.0
+                }
+                base_tol = penalty_map.get(str(ri_penalty).lower(), 20.0)
                 
-                # We need to iterate over results because we are editing elements
-                for idx_label in results.index:
-                    ri_list = results.at[idx_label, id_column]
+                # Apply early elution factor: +20% (x1.2) at beginning, dropping to 0 (x1.0) around RI = 800
+                early_factor = 1.0 + max(0.0, 0.2 * (800.0 - comp_ri) / 800.0)
+                adjusted_tolerance = base_tol * early_factor
+                
+            indices_to_drop = []
+            
+            # We need to iterate over results because we are editing elements
+            for idx_label in results.index:
+                ri_list = results.at[idx_label, id_column]
+                
+                if isinstance(ri_list, list) and len(ri_list) > 0:
+                    # Clean out completely invalid RI values (NaNs, strings, etc.) just in case
+                    valid_ris = [float(x) for x in ri_list if pd.notna(x)]
                     
-                    if isinstance(ri_list, list) and len(ri_list) > 0:
-                        # Clean out completely invalid RI values (NaNs, strings, etc.) just in case
-                        valid_ris = [float(x) for x in ri_list if pd.notna(x)]
+                    if valid_ris:
+                        # Calculate and format the delta (component RI - average library RI)
+                        avg_ri = np.mean(valid_ris)
+                        delta = comp_ri - avg_ri
+                        results.at[idx_label, 'RI Verified'] = f"{delta:+.1f}"
                         
-                        if valid_ris:
-                            min_ri = np.min(valid_ris)
-                            max_ri = np.max(valid_ris)
+                        if penalty_active:
+                            # Check if component RI falls within the allowed tolerance of ANY recorded RI value
+                            is_verified = any((comp_ri >= (r - adjusted_tolerance)) and (comp_ri <= (r + adjusted_tolerance)) for r in valid_ris)
                             
-                            # Check if component RI falls within the allowed tolerance of [min, max]
-                            if (comp_ri >= (min_ri - adjusted_tolerance)) and (comp_ri <= (max_ri + adjusted_tolerance)):
-                                results.at[idx_label, 'RI Verified'] = "Yes"
-                            else:
-                                # RI is outside the tolerance window; exclude candidate
+                            if not is_verified:
+                                # RI is outside the tolerance window for ALL recorded values; exclude candidate
                                 indices_to_drop.append(idx_label)
                                 
-                if indices_to_drop:
-                    results = results.drop(index=indices_to_drop)
+            if indices_to_drop:
+                results = results.drop(index=indices_to_drop)
             
         return results.reset_index(drop=True)

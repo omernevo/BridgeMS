@@ -1,7 +1,6 @@
 import streamlit as st
 
-# We must set initial_sidebar_state right here in set_page_config
-st.set_page_config(page_title="GC-MS Viewer", layout="wide", initial_sidebar_state="expanded" if not st.session_state.get('sidebar_collapsed_flag', False) else "collapsed")
+st.set_page_config(page_title="GC-MS Viewer", layout="wide", initial_sidebar_state="collapsed")
 
 import numpy as np
 import pandas as pd
@@ -800,6 +799,90 @@ def load_cdf_file(uploaded_file):
         st.error(f"Error loading file {uploaded_file.name}: {e}")
         return None
 
+@st.dialog("Extract Data", width="large")
+def extract_data_to_csv():
+    loader = st.session_state.get('loader')
+    matcher = st.session_state.get('library_matcher')
+    
+    if not loader or not hasattr(loader, 'deconv_peaks') or not loader.deconv_peaks:
+        st.warning("No data or deconvoluted peaks available to extract.")
+        return
+        
+    if not matcher:
+        st.warning("Library matcher not loaded. Cannot identify compounds.")
+        return
+
+    st.write("Extracting data and performing library matches for all components...")
+    
+    progress_bar = st.progress(0)
+    
+    rows = []
+    total_peaks = len(loader.deconv_peaks)
+    
+    for i, peak in enumerate(loader.deconv_peaks):
+        comp_id = peak['Peak_ID']
+        rt = peak['RT'] / 60.0
+        ri = peak.get('RI', np.nan)
+        area = peak['Area']
+        
+        comp_spectrum = peak['Spectrum']
+        mask_s = loader.mz_axis >= 39.0
+        comp_mz = loader.mz_axis[mask_s]
+        comp_int = comp_spectrum[mask_s]
+        
+        has_matches = False
+        
+        if len(comp_mz) > 0 and np.max(comp_int) > 0:
+            results_df = matcher.match_component(
+                comp_mz, 
+                comp_int,
+                forward_threshold=st.session_state.get('id_forward_score', 800),
+                reverse_threshold=st.session_state.get('id_reverse_score', 850),
+                comp_ri=ri,
+                id_column=st.session_state.get('id_column', 'DB5-like'),
+                ri_penalty=st.session_state.get('id_ri_penalty', 'standard')
+            )
+            
+            if not results_df.empty:
+                has_matches = True
+                for _, row in results_df.iterrows():
+                    rows.append({
+                        "Compound#": comp_id,
+                        "Retention time": f"{rt:.3f}",
+                        "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
+                        "area": f"{area:.1f}",
+                        "Suggested ID": row.get('Name', 'Unknown'),
+                        "corresponding forward match": row.get('Forward_Score', ''),
+                        "corresponding reverse match": row.get('Reverse_Score', ''),
+                        "RI match": row.get('RI Verified', '')
+                    })
+        
+        if not has_matches:
+            rows.append({
+                "Compound#": comp_id,
+                "Retention time": f"{rt:.3f}",
+                "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
+                "area": f"{area:.1f}",
+                "Suggested ID": "unknown",
+                "corresponding forward match": "",
+                "corresponding reverse match": "",
+                "RI match": ""
+            })
+            
+        progress_bar.progress((i + 1) / total_peaks)
+        
+    df_extract = pd.DataFrame(rows)
+    csv = df_extract.to_csv(index=False).encode('utf-8')
+    
+    st.success("Extraction complete!")
+    st.download_button(
+        label="Download CSV",
+        data=csv,
+        file_name=f"{st.session_state.get('file_name', 'extract')}_results.csv",
+        mime='text/csv',
+        use_container_width=True
+    )
+
 # Sidebar for file upload
 with st.sidebar:
     st.markdown("### Upload Data")
@@ -915,14 +998,13 @@ with st.sidebar:
             st.session_state['file_name_compare'] = None
 
 # Main Layout
-# Main Layout
 # Adjust ratio to give more space to controls on smaller screens
-col_main, col_analysis = st.columns([3, 1])
+col_main, col_analysis = st.columns([4, 1])
 
 with col_analysis:
     # Pipeline Header with Refresh Button
     # Use Equal columns to give button plenty of space
-    c_pipe, c_refresh = st.columns([1, 1])
+    c_pipe, c_refresh, c_extract = st.columns([2, 1, 1])
     with c_pipe:
         st.markdown("#### Pipeline")
     with c_refresh:
@@ -931,6 +1013,9 @@ with col_analysis:
             with st.spinner("Refreshing..."):
                  run_pipeline()
             st.rerun()
+    with c_extract:
+        if st.button("Extract CSV", key="extract_csv_btn", use_container_width=True):
+            extract_data_to_csv()
     
     with st.expander("Pre-processing"):
         st.session_state['pp_compression'] = st.number_input(
@@ -1512,15 +1597,18 @@ with col_main:
         library_match_mz = None
         library_match_int = None
         library_match_name = None
+        library_match_record = None
         active_comp_id = st.session_state.get('explicit_comp_id')
         matcher = st.session_state.get('library_matcher')
         
         # We need to recreate the matching logic briefly to find the matching row if one was selected
         if active_comp_id and matcher and hasattr(loader, 'deconv_peaks') and loader.deconv_peaks:
             comp_spectrum = None
+            active_peak = None
             for peak in loader.deconv_peaks:
                 if peak['Peak_ID'] == active_comp_id:
                     comp_spectrum = peak['Spectrum']
+                    active_peak = peak
                     break
                     
             if comp_spectrum is not None:
@@ -1561,11 +1649,16 @@ with col_main:
                                     library_match_mz = lib_mz
                                     library_match_int = lib_int
                                     library_match_name = lib_record.get('Name', 'Unknown')
+                                    library_match_record = lib_record
                             except IndexError:
                                 pass # In case selection goes out of bounds during rerun
 
-        # Split layout for MS and Potential IDs Table - making MS 70% and Table 30%
-        col_ms, col_ids = st.columns([7, 3])
+        # Split layout for MS and Potential IDs Table
+        if library_match_mz is not None:
+            col_ms, col_hist, col_ids = st.columns([5, 2, 3])
+        else:
+            col_ms, col_ids = st.columns([7, 3])
+            col_hist = None
         
         with col_ms:
             header_text = f"Mass Spectrum at {current_rt:.2f} min"
@@ -1723,6 +1816,49 @@ with col_main:
                  fig_ms.add_hline(y=0, line_color=theme['grid_color'], line_width=1)
             
             st.plotly_chart(fig_ms, use_container_width=True, key="ms_chart")
+
+        if col_hist is not None:
+            with col_hist:
+                st.markdown("<div style='margin-top: 2rem;'></div>", unsafe_allow_html=True)
+                st.markdown("#### RI Distribution")
+                if library_match_record is not None and active_peak is not None:
+                    # get RI list for the matched library compound
+                    id_col = st.session_state.get('id_column', 'DB5-like')
+                    ri_list = library_match_record.get(id_col, [])
+                    if isinstance(ri_list, list) and len(ri_list) > 0:
+                        valid_ris = [float(x) for x in ri_list if pd.notna(x)]
+                        if valid_ris:
+                            fig_hist = go.Figure()
+                            fig_hist.add_trace(go.Histogram(
+                                x=valid_ris,
+                                nbinsx=15,
+                                marker_color=theme['accent_color'],
+                                opacity=0.7,
+                                showlegend=False
+                            ))
+                            
+                            # Sample compound RI
+                            comp_ri_val = active_peak.get('RI', None)
+                            if comp_ri_val is not None:
+                                fig_hist.add_vline(x=comp_ri_val, line_dash="dash", line_color="red", line_width=2,
+                                                   annotation_text="Sample", annotation_position="top right")
+                            
+                            fig_hist.update_layout(
+                                paper_bgcolor=theme['paper_bg'],
+                                plot_bgcolor=theme['plot_bg'],
+                                font=dict(color=theme['text_color']),
+                                xaxis=dict(title=f"RI ({id_col})", gridcolor=theme['grid_color']),
+                                yaxis=dict(title="Count", gridcolor=theme['grid_color']),
+                                margin=dict(l=0, r=0, t=10, b=0),
+                                height=250
+                            )
+                            st.plotly_chart(fig_hist, use_container_width=True, key="hist_chart")
+                        else:
+                            st.info("No valid RI data.")
+                    else:
+                        st.info("No RI data for this compound.")
+                else:
+                    st.info("Select a potential ID.")
 
         with col_ids:
             st.markdown("<div style='margin-top: 2rem;'></div>", unsafe_allow_html=True)

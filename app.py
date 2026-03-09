@@ -847,6 +847,7 @@ def extract_data_to_csv():
                 has_matches = True
                 for _, row in results_df.iterrows():
                     rows.append({
+                        "sample file": st.session_state.get('file_name', 'Unknown'),
                         "Compound#": comp_id,
                         "Retention time": f"{rt:.3f}",
                         "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
@@ -859,6 +860,7 @@ def extract_data_to_csv():
         
         if not has_matches:
             rows.append({
+                "sample file": st.session_state.get('file_name', 'Unknown'),
                 "Compound#": comp_id,
                 "Retention time": f"{rt:.3f}",
                 "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
@@ -882,6 +884,180 @@ def extract_data_to_csv():
         mime='text/csv',
         use_container_width=True
     )
+
+@st.dialog("Batch Analysis Progress", width="large")
+def run_batch_analysis(alkane_std_path, cdf_paths):
+    import gc
+    out_csv_path = "batch_results.csv"
+    if st.session_state.get('file_name'):
+        out_csv_path = f"{st.session_state.get('file_name', 'batch')}_batch_results.csv"
+        
+    # Remove previous batch result if exists
+    if os.path.exists(out_csv_path):
+        os.remove(out_csv_path)
+        
+    matcher = st.session_state.get('library_matcher')
+    if not matcher:
+        st.error("Library matcher not loaded. Cannot identify compounds.")
+        return
+        
+    st.write(f"Starting batch analysis for {len(cdf_paths)} files...")
+    progress_bar = st.progress(0)
+    status_text = st.empty()
+    
+    # 1. Load Alkane Standard
+    status_text.text("Processing Alkane Standard...")
+    try:
+        std_loader = GCMSLoader(alkane_std_path)
+        std_loader.load()
+        analyzer = AlkaneStandardAnalyzer("MassSpecLibs/alkanes.MSP")
+        st.session_state['ri_markers'] = analyzer.identify_alkanes(std_loader)
+        del std_loader
+        gc.collect()
+    except Exception as e:
+        st.error(f"Error processing Alkane Standard: {e}")
+        return
+        
+    if not st.session_state.get('ri_markers'):
+        st.warning("Alkane Standard processed but no markers identified. Continuing without RI.")
+        
+    total_files = len(cdf_paths)
+    for i, file_path in enumerate(cdf_paths):
+        file_name = os.path.basename(file_path)
+        status_text.text(f"Processing File {i+1}/{total_files}: {file_name}")
+        
+        try:
+            l = GCMSLoader(file_path)
+            l.load()
+            
+            rt, tic = l.get_tic()
+            if len(rt) == 0:
+                st.warning(f"No data in {file_name}. Skipping.")
+                continue
+                
+            min_rt = np.min(rt) / 60.0 # Convert to minutes
+            max_rt = np.max(rt) / 60.0 # Convert to minutes
+            cutoff_start = st.session_state.get('pp_cutoff_start', float(min_rt))
+            cutoff_end = st.session_state.get('pp_cutoff_end', float(max_rt))
+            
+            if st.session_state.get('pp_compression', 0) > 0:
+                 l.compress(
+                     st.session_state['pp_compression'],
+                     min_rt=cutoff_start * 60.0,
+                     max_rt=cutoff_end * 60.0
+                 )
+            if st.session_state.get('pp_remove_contaminants'):
+                 l.apply_common_contaminants_removal()
+            if st.session_state.get('pp_noise_window', 0) > 0:
+                 l.apply_noise_reduction(st.session_state['pp_noise_window'])
+            if st.session_state.get('pp_bleed_peak_size', 0) > 0:
+                 l.apply_column_bleed_correction(st.session_state['pp_bleed_peak_size'])
+            if st.session_state.get('pp_spectral_cleaning', 0) > 0:
+                 l.apply_spectral_cleaning(st.session_state['pp_spectral_cleaning'])
+                 
+            try:
+                # We should mimic the main pipeline logic, only auto-calculating if the session state is missing
+                # But since the main pipeline defines it in session state already, we prioritize the user's setting.
+                if 'deconv_baseline_threshold' not in st.session_state:
+                    from deconvolution import estimate_baseline_noise
+                    rt_comp, tic_comp = l.get_tic()
+                    auto_thresh = estimate_baseline_noise(tic_comp)
+                    baseline_thresh = float(max(0.0, min(auto_thresh, np.max(tic_comp) * 0.5)))
+                else:
+                    baseline_thresh = st.session_state['deconv_baseline_threshold']
+                
+                if hasattr(l, 'compressed_matrix') and l.compressed_matrix is not None:
+                    dec = Deconvoluter(l.compressed_matrix, l.retention_times, l.mz_axis)
+                    peaks, _ = dec.deconvolute(
+                        variance_threshold=st.session_state.get('deconv_variance_threshold', 5.0),
+                        noise_offset=st.session_state.get('deconv_noise_offset', 1.0),
+                        minimum_area_threshold=st.session_state.get('deconv_min_area', 0.0),
+                        baseline_threshold=baseline_thresh,
+                        window_expansion=st.session_state.get('deconv_window_expansion', 3)
+                    )
+                    l.deconv_peaks = peaks
+            except Exception as e:
+                st.error(f"Deconvolution failed for {file_name}: {e}")
+                continue
+                
+            if hasattr(l, 'deconv_peaks') and l.deconv_peaks:
+                rows = []
+                for peak in l.deconv_peaks:
+                    comp_id = peak['Peak_ID']
+                    rt_val = peak['RT'] / 60.0
+                    
+                    ri = np.nan
+                    if st.session_state.get('ri_markers'):
+                        ri = calculate_retention_index(rt_val, st.session_state['ri_markers'])
+                        
+                    area = peak['Area']
+                    
+                    comp_spectrum = peak['Spectrum']
+                    mask_s = l.mz_axis >= 39.0
+                    comp_mz = l.mz_axis[mask_s]
+                    comp_int = comp_spectrum[mask_s]
+                    
+                    has_matches = False
+                    if len(comp_mz) > 0 and np.max(comp_int) > 0:
+                        results_df = matcher.match_component(
+                            comp_mz, 
+                            comp_int,
+                            forward_threshold=st.session_state.get('id_forward_score', 800),
+                            reverse_threshold=st.session_state.get('id_reverse_score', 850),
+                            comp_ri=ri,
+                            id_column=st.session_state.get('id_column', 'DB5-like'),
+                            ri_penalty=st.session_state.get('id_ri_penalty', 'standard')
+                        )
+                        if not results_df.empty:
+                            has_matches = True
+                            for _, row in results_df.iterrows():
+                                rows.append({
+                                    "sample file": file_name,
+                                    "Compound#": comp_id,
+                                    "Retention time": f"{rt_val:.3f}",
+                                    "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
+                                    "area": f"{area:.1f}",
+                                    "Suggested ID": row.get('Name', 'Unknown'),
+                                    "corresponding forward match": row.get('Forward_Score', ''),
+                                    "corresponding reverse match": row.get('Reverse_Score', ''),
+                                    "RI match": row.get('RI Verified', '')
+                                })
+                    if not has_matches:
+                        rows.append({
+                            "sample file": file_name,
+                            "Compound#": comp_id,
+                            "Retention time": f"{rt_val:.3f}",
+                            "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
+                            "area": f"{area:.1f}",
+                            "Suggested ID": "unknown",
+                            "corresponding forward match": "",
+                            "corresponding reverse match": "",
+                            "RI match": ""
+                        })
+                        
+                df_extract = pd.DataFrame(rows)
+                write_header = (i == 0) and not os.path.exists(out_csv_path)
+                df_extract.to_csv(out_csv_path, mode='a', header=write_header, index=False)
+                
+        except Exception as e:
+            st.error(f"Error processing {file_name}: {e}")
+        
+        del l
+        gc.collect()
+        
+        progress_bar.progress((i + 1) / total_files)
+        
+    status_text.text("Batch analysis complete!")
+    if os.path.exists(out_csv_path):
+        with open(out_csv_path, 'rb') as f:
+            st.download_button(
+                label="Download Full Batch CSV",
+                data=f.read(),
+                file_name=out_csv_path,
+                mime='text/csv',
+                use_container_width=True
+            )
+
 
 # Sidebar for file upload
 with st.sidebar:
@@ -1188,7 +1364,57 @@ with col_analysis:
             )
 
     with st.expander("Batch analysis"):
-        st.write("Placeholder")
+        # Step 1: Load Alkane Standard
+        if st.button("1. Load Alkane Standard", key="btn_load_alkane", use_container_width=True):
+            import subprocess, sys
+            script = """import tkinter as tk
+from tkinter import filedialog
+root = tk.Tk()
+root.withdraw()
+root.attributes('-topmost', True)
+p = filedialog.askopenfilename(title="Select Alkane Standard (CDF)", filetypes=[("CDF files", "*.cdf"), ("CDF files", "*.CDF")])
+print(p)
+"""
+            try:
+                std_path = subprocess.check_output([sys.executable, "-c", script], text=True).strip()
+                if std_path:
+                    st.session_state['batch_std_path'] = std_path
+                    st.rerun()
+            except Exception as e:
+                st.error(f"Dialog error: {e}")
+            
+        if st.session_state.get('batch_std_path'):
+            st.success(f"Standard loaded: {os.path.basename(st.session_state['batch_std_path'])}")
+            
+            # Step 2: Load CDF Samples (only available if Alkane is loaded)
+            if st.button("2. Load CDF Samples", key="btn_load_samples", use_container_width=True):
+                import subprocess, sys
+                script = """import tkinter as tk
+from tkinter import filedialog
+root = tk.Tk()
+root.withdraw()
+root.attributes('-topmost', True)
+p = filedialog.askopenfilenames(title="Select CDF Samples", filetypes=[("CDF files", "*.cdf"), ("CDF files", "*.CDF")])
+print("|".join(p))
+"""
+                try:
+                    cdf_paths_str = subprocess.check_output([sys.executable, "-c", script], text=True).strip()
+                    if cdf_paths_str:
+                        paths = [p for p in cdf_paths_str.split("|") if p.strip()]
+                        if paths:
+                            st.session_state['batch_cdf_paths'] = paths
+                            st.rerun()
+                except Exception as e:
+                    st.error(f"Dialog error: {e}")
+                
+        if st.session_state.get('batch_cdf_paths'):
+            st.success(f"Samples loaded: {len(st.session_state['batch_cdf_paths'])}")
+            
+            # Step 3: Run Batch (only available if both are loaded)
+            if st.session_state.get('batch_std_path'):
+                if st.button("3. Run Batch Analysis", key="btn_run_batch", use_container_width=True, type="primary"):
+                    run_batch_analysis(st.session_state['batch_std_path'], st.session_state['batch_cdf_paths'])
+
 
 with col_main:
     if st.session_state['loader']:

@@ -637,7 +637,7 @@ def view_library_dialog(library_choice, theme):
             # Top header for corner button
             _, c_head_right = st.columns([3, 1])
             with c_head_right:
-                if st.button("Append spectral library", use_container_width=True):
+                if st.button("➕", help="Append spectral library", use_container_width=True):
                     st.session_state['show_append_uploader'] = not st.session_state.get('show_append_uploader', False)
                     
             if st.session_state.get('show_append_uploader', False):
@@ -878,7 +878,8 @@ def extract_data_to_csv():
     
     st.success("Extraction complete!")
     st.download_button(
-        label="Download CSV",
+        label="⭳",
+        help="Download CSV",
         data=csv,
         file_name=f"{st.session_state.get('file_name', 'extract')}_results.csv",
         mime='text/csv',
@@ -1051,7 +1052,8 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
     if os.path.exists(out_csv_path):
         with open(out_csv_path, 'rb') as f:
             st.download_button(
-                label="Download Full Batch CSV",
+                label="⭳",
+                help="Download Full Batch CSV",
                 data=f.read(),
                 file_name=out_csv_path,
                 mime='text/csv',
@@ -1185,12 +1187,12 @@ with col_analysis:
         st.markdown("#### Pipeline")
     with c_refresh:
         # Use use_container_width=True to make it wider (fill column)
-        if st.button("Refresh", key="refresh_pipeline", use_container_width=True):
+        if st.button("⟳", help="Refresh", key="refresh_pipeline", use_container_width=True):
             with st.spinner("Refreshing..."):
                  run_pipeline()
             st.rerun()
     with c_extract:
-        if st.button("Extract CSV", key="extract_csv_btn", use_container_width=True):
+        if st.button("⭳", help="Extract CSV", key="extract_csv_btn", use_container_width=True):
             extract_data_to_csv()
     
     with st.expander("Pre-processing"):
@@ -1311,7 +1313,7 @@ with col_analysis:
         )
 
     with st.expander("Identification"):
-        if st.button("View library", key="id_view_lib", use_container_width=True):
+        if st.button("⌕", help="View library", key="id_view_lib", use_container_width=True):
             view_library_dialog(st.session_state.get('id_library_choice', "Global library"), theme)
                 
         # Forward and Reverse scores on the same line
@@ -1365,7 +1367,7 @@ with col_analysis:
 
     with st.expander("Batch analysis"):
         # Step 1: Load Alkane Standard
-        if st.button("1. Load Alkane Standard", key="btn_load_alkane", use_container_width=True):
+        if st.button("① ⍐", help="1. Load Alkane Standard", key="btn_load_alkane", use_container_width=True):
             import subprocess, sys
             script = """import tkinter as tk
 from tkinter import filedialog
@@ -1387,7 +1389,7 @@ print(p)
             st.success(f"Standard loaded: {os.path.basename(st.session_state['batch_std_path'])}")
             
             # Step 2: Load CDF Samples (only available if Alkane is loaded)
-            if st.button("2. Load CDF Samples", key="btn_load_samples", use_container_width=True):
+            if st.button("② ⍐", help="2. Load CDF Samples", key="btn_load_samples", use_container_width=True):
                 import subprocess, sys
                 script = """import tkinter as tk
 from tkinter import filedialog
@@ -1412,7 +1414,7 @@ print("|".join(p))
             
             # Step 3: Run Batch (only available if both are loaded)
             if st.session_state.get('batch_std_path'):
-                if st.button("3. Run Batch Analysis", key="btn_run_batch", use_container_width=True, type="primary"):
+                if st.button("③ ▶", help="3. Run Batch Analysis", key="btn_run_batch", use_container_width=True, type="primary"):
                     run_batch_analysis(st.session_state['batch_std_path'], st.session_state['batch_cdf_paths'])
 
 

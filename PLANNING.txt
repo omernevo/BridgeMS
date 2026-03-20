@@ -29,4 +29,5 @@ Write full module incorporating all
 
 BATCH
 Alignmnent - don't forget
+Clean up memory between files
 quantification?

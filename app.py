@@ -424,8 +424,6 @@ if 'file_name_compare' not in st.session_state:
     st.session_state['file_name_compare'] = None
 if 'selected_scan_idx' not in st.session_state:
     st.session_state['selected_scan_idx'] = 0
-if 'slider_scan_idx' not in st.session_state:
-    st.session_state['slider_scan_idx'] = 0
 if 'zoom_uid' not in st.session_state:
     st.session_state['zoom_uid'] = str(uuid.uuid4())
 if 'ri_markers' not in st.session_state:
@@ -1452,7 +1450,6 @@ with col_main:
                 idx = (np.abs(rt - clicked_rt)).argmin()
                 if idx != st.session_state['selected_scan_idx']:
                      st.session_state['selected_scan_idx'] = int(idx)
-                     st.session_state['slider_scan_idx'] = int(idx)
                      
                      # Sync explicit ID from manual table click
                      if hasattr(loader, 'deconv_df') and not loader.deconv_df.empty:
@@ -1483,7 +1480,6 @@ with col_main:
                             target_scan = int(loader.deconv_df.iloc[orig_idx]['Scan_Index'])
                             if target_scan != st.session_state['selected_scan_idx']:
                                  st.session_state['selected_scan_idx'] = target_scan
-                                 st.session_state['slider_scan_idx'] = target_scan
                                  
                             # Sync explicit ID from manual table click
                             st.session_state['explicit_comp_id'] = loader.deconv_df.iloc[orig_idx]['Peak_ID']
@@ -1644,22 +1640,29 @@ with col_main:
                     drawn_peak_count += 1
             
             # Also keep the apex markers for tooltips
-            # Highlight the currently selected component
             selected_comp_id = st.session_state.get('explicit_comp_id')
 
-            marker_colors = ['red' if txt == selected_comp_id else 'rgba(255,255,255,0.8)' for txt in peak_texts]
-            marker_sizes = [15 if txt == selected_comp_id else 10 for txt in peak_texts]
-
-            fig_tic.add_trace(go.Scattergl(
+            fig_tic.add_trace(go.Scatter(
                 x=peak_rts,
                 y=peak_ints,
                 mode='markers',
-                marker=dict(symbol='triangle-down', size=marker_sizes, color=marker_colors, line=dict(color='black', width=1)), 
+                marker=dict(symbol='triangle-down', size=10, color='rgba(255,255,255,0.8)', line=dict(color='black', width=1)), 
                 name='Deconvoluted Peaks',
                 hovertext=peak_texts,
                 hoverinfo='text+x',
                 uid="deconv_peaks_apex"
             ))
+
+            if selected_comp_id and selected_comp_id in peak_texts:
+                sel_idx = peak_texts.index(selected_comp_id)
+                fig_tic.add_annotation(
+                    x=peak_rts[sel_idx],
+                    y=peak_ints[sel_idx],
+                    text="▼",
+                    font=dict(color="red", size=24),
+                    showarrow=False,
+                    yanchor="bottom"
+                )
 
         # Set layout for interactivity
         fig_tic.update_layout(
@@ -1709,23 +1712,8 @@ with col_main:
         if st.session_state['ri_markers']:
              ri_val = calculate_retention_index(current_rt_val, st.session_state['ri_markers'])
     
-        # Compact Slider Layout
-        col1, col2 = col_tic.columns([2, 1])
-        with col1:
-            manual_idx = st.slider(
-                "Select Scan Index (Primary)", 
-                0, 
-                len(rt)-1, 
-                key="slider_scan_idx", 
-                label_visibility="collapsed"
-            )
-        with col2:
-            ri_text = f" | RI: {ri_val:.0f}" if ri_val is not None else ""
-            st.caption(f"Scan: {st.session_state['selected_scan_idx']} | RT: {current_rt_val:.2f} min{ri_text}")
-    
-        if manual_idx != st.session_state['selected_scan_idx']:
-            st.session_state['selected_scan_idx'] = manual_idx
-            st.rerun()
+        ri_text = f" | RI: {ri_val:.0f}" if ri_val is not None else ""
+        col_tic.caption(f"Scan: {st.session_state['selected_scan_idx']} | RT: {current_rt_val:.2f} min{ri_text}")
             
         with col_table:
             # Add top margin to align with the chromatogram title

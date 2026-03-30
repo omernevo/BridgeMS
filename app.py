@@ -1495,7 +1495,46 @@ with col_main:
                 
             st.subheader(title_text)
             
-            st.markdown("**Click on a point in the chart below to select a scan.**")
+            selected_comp_id = st.session_state.get('explicit_comp_id')
+            selected_scan = st.session_state['selected_scan_idx']
+            selected_rt = rt[selected_scan]
+            
+            if selected_comp_id:
+                st.markdown(f"**🔴 Active Selection:** `{selected_comp_id}` at **{selected_rt:.2f} min**")
+            else:
+                st.markdown("**Click on a point in the chart below to select a scan.**")
+                
+            # --- Global Position Minimap ---
+            if len(rt_display) > 0:
+                fig_map = go.Figure()
+                fig_map.add_trace(go.Scattergl(
+                    x=rt_display[::10], # Downsample by 10 for performance
+                    y=tic_display[::10],
+                    mode='lines',
+                    fill='tozeroy',
+                    line=dict(color=theme['grid_color'], width=1),
+                    fillcolor=theme['secondary_bg_color'],
+                    hoverinfo='skip'
+                ))
+                
+                # Highlight active peak context
+                if selected_comp_id:
+                    fig_map.add_vline(x=selected_rt, line_color='red', line_width=3)
+                else:
+                    fig_map.add_vline(x=selected_rt, line_color=theme['accent_color'], line_width=1)
+                
+                fig_map.update_layout(
+                    height=50,
+                    margin=dict(l=0, r=0, t=0, b=0),
+                    paper_bgcolor=theme['bg_color'],
+                    plot_bgcolor=theme['bg_color'],
+                    xaxis=dict(visible=False, range=[rt_display[0], rt_display[-1]]),
+                    yaxis=dict(visible=False),
+                    showlegend=False,
+                    dragmode=False
+                )
+                
+                st.plotly_chart(fig_map, use_container_width=True, config={'displayModeBar': False})
     
 
         # Create interactive TIC plot
@@ -1639,9 +1678,7 @@ with col_main:
                     
                     drawn_peak_count += 1
             
-            # Also keep the apex markers for tooltips
-            selected_comp_id = st.session_state.get('explicit_comp_id')
-
+            # Keep setup entirely static so Plotly maintains identical structure and natively locks the user's manual zoom
             fig_tic.add_trace(go.Scatter(
                 x=peak_rts,
                 y=peak_ints,
@@ -1652,17 +1689,6 @@ with col_main:
                 hoverinfo='text+x',
                 uid="deconv_peaks_apex"
             ))
-
-            if selected_comp_id and selected_comp_id in peak_texts:
-                sel_idx = peak_texts.index(selected_comp_id)
-                fig_tic.add_annotation(
-                    x=peak_rts[sel_idx],
-                    y=peak_ints[sel_idx],
-                    text="▼",
-                    font=dict(color="red", size=24),
-                    showarrow=False,
-                    yanchor="bottom"
-                )
 
         # Set layout for interactivity
         fig_tic.update_layout(

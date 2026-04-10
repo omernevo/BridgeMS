@@ -1,5 +1,5 @@
 import streamlit as st
-
+print('--- Streamlit script rerun! ---')
 st.set_page_config(page_title="GC-MS Viewer", layout="wide", initial_sidebar_state="collapsed")
 
 import numpy as np
@@ -1074,6 +1074,8 @@ with st.sidebar:
                 with open(path, "rb") as f:
                     self.data = f.read()
                 self.name = os.path.basename(path)
+                self.size = len(self.data)
+                self.is_dummy = True
             def getvalue(self):
                 return self.data
                 
@@ -1089,17 +1091,28 @@ with st.sidebar:
 
     # Load Standard File
     if uploaded_std is not None:
-        if 'std_filename' not in st.session_state or st.session_state['std_filename'] != uploaded_std.name:
+        std_sig = f"{uploaded_std.name}_{getattr(uploaded_std, 'size', 0)}"
+        if st.session_state.get('std_file_sig') != std_sig:
             std_loader = load_cdf_file(uploaded_std)
             if std_loader:
                 st.session_state['std_loader'] = std_loader
                 st.session_state['std_filename'] = uploaded_std.name
+                st.session_state['std_file_sig'] = std_sig
+                st.session_state['std_auto_load'] = getattr(uploaded_std, 'is_dummy', False)
                 
                 # Analyze!
                 with st.spinner("Analyzing Alkane Standard..."):
                     analyzer = AlkaneStandardAnalyzer("MassSpecLibs/alkanes.MSP")
                     markers = analyzer.identify_alkanes(std_loader)
                     st.session_state['ri_markers'] = markers
+    else:
+        if st.session_state.get('std_loader') is not None and not st.session_state.get('std_auto_load', True):
+            st.session_state['std_loader'] = None
+            st.session_state['std_filename'] = None
+            st.session_state['std_file_sig'] = None
+            st.session_state['std_auto_load'] = False
+            st.session_state['ri_markers'] = {}
+            st.rerun()
 
     # Persistent Display of Alkane Status
     if st.session_state.get('std_filename'):
@@ -1113,11 +1126,14 @@ with st.sidebar:
                         
     # Load Primary File
     if uploaded_file is not None:
-        if st.session_state['file_name'] != uploaded_file.name:
+        file_sig = f"{uploaded_file.name}_{getattr(uploaded_file, 'size', 0)}"
+        if st.session_state.get('primary_file_sig') != file_sig:
             loader = load_cdf_file(uploaded_file)
             if loader:
                 st.session_state['loader'] = loader
                 st.session_state['file_name'] = uploaded_file.name
+                st.session_state['primary_file_sig'] = file_sig
+                st.session_state['from_auto_load'] = getattr(uploaded_file, 'is_dummy', False)
                 st.session_state['selected_scan_idx'] = 0 
                 st.session_state['zoom_uid'] = str(uuid.uuid4()) # Reset zoom on new file 
                 
@@ -1147,19 +1163,26 @@ with st.sidebar:
                      with st.spinner("Processing (Compression + Cutoffs)..."):
                         # Run pipeline
                         run_pipeline('loader')
-                        
-                # Rerun now so the sidebar collapse takes effect
-                st.rerun()
+    else:
+        if st.session_state.get('loader') is not None and not st.session_state.get('from_auto_load', True):
+            st.session_state['loader'] = None
+            st.session_state['file_name'] = None
+            st.session_state['primary_file_sig'] = None
+            st.session_state['from_auto_load'] = False
+            st.session_state['selected_scan_idx'] = 0
+            st.rerun()
 
 
 
     # Load Compare File
     if uploaded_file_compare is not None:
-        if st.session_state['file_name_compare'] != uploaded_file_compare.name:
+        comp_sig = f"{uploaded_file_compare.name}_{getattr(uploaded_file_compare, 'size', 0)}"
+        if st.session_state.get('compare_file_sig') != comp_sig:
             loader_compare = load_cdf_file(uploaded_file_compare)
             if loader_compare:
                 st.session_state['loader_compare'] = loader_compare
                 st.session_state['file_name_compare'] = uploaded_file_compare.name
+                st.session_state['compare_file_sig'] = comp_sig
                 
                 # Apply Compression to Compare File too
                 # Use same target and cutoffs
@@ -1169,9 +1192,11 @@ with st.sidebar:
 
     else:
         # Clear comparison if removed
-        if st.session_state['loader_compare'] is not None:
+        if st.session_state.get('loader_compare') is not None:
             st.session_state['loader_compare'] = None
             st.session_state['file_name_compare'] = None
+            st.session_state['compare_file_sig'] = None
+            st.rerun()
 
 # Main Layout
 # Adjust ratio to give more space to controls on smaller screens

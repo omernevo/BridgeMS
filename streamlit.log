@@ -1,6 +1,172 @@
 
   You can now view your Streamlit app in your browser.
 
-  Local URL: http://localhost:8504
-  Network URL: http://172.18.225.167:8504
+  Local URL: http://localhost:8501
+  Network URL: http://172.18.225.145:8501
 
+Loaded C:\Users\kh41apow\AppData\Local\Temp\tmpmzuepgoc.cdf successfully. Scans: 18480
+Loaded C:\Users\kh41apow\AppData\Local\Temp\tmp3hwvu7ps.cdf successfully. Scans: 20640
+Processing range: Scans 0-20640 (20640 scans)
+Compressing subset: Subset 20640, Target 15000, Bin Size 2
+Reading subset data 0-7656998...
+Compressed to 10320 bins.
+Removing common contaminants...
+Removed contaminants: [32 40 44]
+Applying Savitzky-Golay smoothing (window=15, poly=2)...
+Smoothing complete.
+Applying Column Bleed Correction (window=31)...
+Bleed correction complete.
+Applying Spectral Cleaning (cutoff=1.0%)...
+Spectral cleaning complete.
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Max iterations reached (50).
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.
+Max iterations reached (50).
+Half-iterated 11 times since min error. Exiting.

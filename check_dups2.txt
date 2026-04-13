@@ -1,3 +1,0 @@
-Total in lib: 19136
-Unique names total: 12351
-Unique CAS total: 7368

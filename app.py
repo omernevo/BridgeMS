@@ -8,11 +8,11 @@ import plotly.graph_objects as go
 import tempfile
 import os
 import uuid 
-from gcms_loader import GCMSLoader
-from ri_analyzer import AlkaneStandardAnalyzer, calculate_retention_index
-from deconvolution import Deconvoluter
-from msp_parser import parse_msp
-from identification import LibraryMatcher
+from src.gcms_loader import GCMSLoader
+from src.ri_analyzer import AlkaneStandardAnalyzer, calculate_retention_index
+from src.deconvolution import Deconvoluter
+from src.msp_parser import parse_msp
+from src.identification import LibraryMatcher
 
 # --- THEME DEFINITIONS ---
 THEMES = {
@@ -411,7 +411,7 @@ st.markdown(f"""
 """, unsafe_allow_html=True)
 
 
-st.title("BridgeMS alpha version 0.0.1")
+st.title("BridgeMS beta version 0.1")
 
 # Session state initialization
 if 'loader' not in st.session_state:
@@ -958,7 +958,7 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
                 # We should mimic the main pipeline logic, only auto-calculating if the session state is missing
                 # But since the main pipeline defines it in session state already, we prioritize the user's setting.
                 if 'deconv_baseline_threshold' not in st.session_state:
-                    from deconvolution import estimate_baseline_noise
+                    from src.deconvolution import estimate_baseline_noise
                     rt_comp, tic_comp = l.get_tic()
                     auto_thresh = estimate_baseline_noise(tic_comp)
                     baseline_thresh = float(max(0.0, min(auto_thresh, np.max(tic_comp) * 0.5)))
@@ -1151,7 +1151,7 @@ with st.sidebar:
                     st.session_state['pp_cutoff_end'] = float(max_rt)
                     
                     # Auto-calculate baseline noise threshold
-                    from deconvolution import estimate_baseline_noise
+                    from src.deconvolution import estimate_baseline_noise
                     rt, tic = loader.get_tic()
                     auto_thresh = estimate_baseline_noise(tic)
                     st.session_state['deconv_baseline_threshold'] = float(max(0.0, min(auto_thresh, np.max(tic) * 0.5)))
@@ -1198,6 +1198,15 @@ with st.sidebar:
             st.session_state['compare_file_sig'] = None
             st.rerun()
 
+@st.dialog("Operating Manual", width="large")
+def show_manual_dialog():
+    try:
+        with open("manual.txt", "r", encoding="utf-8") as f:
+            content = f.read()
+        st.markdown(content)
+    except Exception as e:
+        st.error(f"Could not load manual: {e}")
+
 # Main Layout
 # Adjust ratio to give more space to controls on smaller screens
 col_main, col_analysis = st.columns([4, 1])
@@ -1205,7 +1214,7 @@ col_main, col_analysis = st.columns([4, 1])
 with col_analysis:
     # Pipeline Header with Refresh Button
     # Use Equal columns to give button plenty of space
-    c_pipe, c_refresh, c_extract = st.columns([2, 1, 1])
+    c_pipe, c_refresh, c_extract, c_help = st.columns([1.5, 1, 1, 1])
     with c_pipe:
         st.markdown("#### Pipeline")
     with c_refresh:
@@ -1217,6 +1226,9 @@ with col_analysis:
     with c_extract:
         if st.button("⭳", help="Extract CSV", key="extract_csv_btn", use_container_width=True):
             extract_data_to_csv()
+    with c_help:
+        if st.button("❓", help="Open Manual", key="help_manual_btn", use_container_width=True):
+            show_manual_dialog()
     
     with st.expander("Pre-processing"):
         st.session_state['pp_compression'] = st.number_input(
@@ -1225,7 +1237,7 @@ with col_analysis:
             value=st.session_state['pp_compression'],
             step=1,
             on_change=run_pipeline,
-            help="Reduces file size by binning scans (per ion) to a target number. Preserves peak integrity."
+            help="This step is used to reduce the size of the data file to speed up the analysis and also to increase the deconvolution process, which otherwise tends to overestimate the number of peaks in relatively large peaks. It is done by binning scans into a smaller number of scans. The binning factor is determined by the user, who sets a target number of scans. The software then calculates the binning factor required to achieve this target number of scans. CRITICAL: the binnign is conducted per ion (m/z) channel, not the TIC. This maintains the integruity of peaks, while reducing the file size."
         )
         
         c1, c2 = st.columns(2)
@@ -1236,7 +1248,7 @@ with col_analysis:
                 value=st.session_state['pp_cutoff_start'],
                 step=0.1,
                 on_change=run_pipeline,
-                help="Excludes beginning of chromatogram (e.g. solvent delay)."
+                help="Optional. Use this to cut out parts of the chromatogram that are not relevant to the analysis. For example, if you are only interested in the volatile compounds, you can cut out the part of the chromatogram that contains the non-volatile compounds."
             )
         with c2:
             st.session_state['pp_cutoff_end'] = st.number_input(
@@ -1245,7 +1257,7 @@ with col_analysis:
                 value=st.session_state['pp_cutoff_end'],
                 step=0.1,
                 on_change=run_pipeline,
-                help="Excludes end of chromatogram."
+                help="Optional. Use this to cut out parts of the chromatogram that are not relevant to the analysis. For example, if you are only interested in the volatile compounds, you can cut out the part of the chromatogram that contains the non-volatile compounds."
             )
             
         st.session_state['pp_noise_window'] = st.number_input(
@@ -1254,14 +1266,14 @@ with col_analysis:
             value=st.session_state['pp_noise_window'],
             step=1,
             on_change=run_pipeline,
-            help="Smoothes high-frequency noise using Savitzky-Golay. Larger windows smooth more but may distort peak shapes."
+            help="smoothes the curve by removing high frequency noise. It applies a polynomial smoothing algorithm (Savitzky-Golay). The user can set the window size. The larger the window size, the more smoothing is applied, but some peaks may lose their shape. Apply carefuly and keep the default if not sure"
         )
         
         st.session_state['pp_remove_contaminants'] = st.checkbox(
             "Remove common contaminants",
             value=st.session_state['pp_remove_contaminants'],
             on_change=run_pipeline,
-            help="Removes specific ions (18, 28, 32, 40, 44)."
+            help="this step removes ions that are commonly found in GCMS analysis, but are not relevant to the analysis. These include 18 (water), 28 (nitrogen), 32 (oxygen), 40 (argon), 44 (carbon dioxide). Ion channels are completely removed from the dataset. This means that you won't see them in the chromatogram."
         )
         
         st.session_state['pp_bleed_peak_size'] = st.number_input(
@@ -1270,7 +1282,7 @@ with col_analysis:
             value=st.session_state['pp_bleed_peak_size'],
             step=1,
             on_change=run_pipeline,
-            help="Sets the maximum protected peak width. Must be wider than the broadest peak in your chromatogram to prevent baseline subtraction from eroding the peak. Increase the number if a single large peak is artificially segmented (TIC appears double-humped even if m/z is the same)."
+            help="This step corrects for the increased column bleed in temperature ramps. It is done by calculating a local minimum, assuming that this is the baseline. The baseline is then subtracted from the chromatogram within a certain window. The windo size is determined by the user and should be approximately the width of the peaks you are interested in in scans."
         )
         
         st.session_state['pp_spectral_cleaning'] = st.number_input(
@@ -1281,7 +1293,7 @@ with col_analysis:
             step=0.1,
             format="%.2f",
             on_change=run_pipeline,
-            help="Removes ions with intensity below this % threshold in each scan."
+            help="this step removes very minor ions from each scan. It is done by calculating the relative intensity of the ion in the scan and comparing each to a threshold determined by the user (in %). For example, if the threashold is set to 1, ions representing less than 1% of the total intensity in the scan are removed."
         )
 
         st.session_state['pp_show_original'] = st.checkbox(
@@ -1296,10 +1308,9 @@ with col_analysis:
             "Baseline Threshold (Auto-Optimized)", 
             min_value=0.0, 
             step=100.0,
-            value=st.session_state['deconv_baseline_threshold'],
             key='deconv_baseline_threshold',
             on_change=run_pipeline,
-            help="Absolute intensity threshold for finding regions of interest. Auto-calculated from baseline noise."
+            help="The absolute baseline intensity threshold used in topological segmentation and the SVD absolute variance check. Example: Raising this prevents the algorithm from attempting to split regions of pure baseline noise into features, thereby reducing false positives."
         )
         st.number_input(
             "Window Expansion (scans)", 
@@ -1307,16 +1318,15 @@ with col_analysis:
             step=1,
             key='deconv_window_expansion',
             on_change=run_pipeline,
-            help="Number of scans to expand detected peaks left and right before merging ROIs. Lower allows isolating smaller peaks."
+            help="Determines how much the Region of Interest (ROI) boundaries are padded (in scans) around detected peak regions before running MCR-ALS. Example: Increasing this value helps capture the full tailing of a peak, providing better spectral reconstruction, but could inadvertently merge adjacent peaks if set too large."
         )
         st.number_input(
             "Variance Threshold (%)", 
             min_value=0.1, 
             step=0.1,
-            value=st.session_state.get('deconv_variance_threshold', 5.0),
             key='deconv_variance_threshold',
             on_change=run_pipeline,
-            help="Minimum variance explained by a singular value to be considered a pure component. Higher values (>3.0) stop noise from shattering peaks."
+            help="Sets the relative variance threshold for Singular Value Decomposition (SVD). It dictates what proportion of variance a component must explain to be considered a 'true' chemical signal rather than noise. Example: Lowering this value will lead to the detection of more of the smaller peaks, at the cost of incorrectly identifying noise as genuine peaks."
         )
         st.number_input(
             "Noise Offset (SIMPLISMA)", 
@@ -1324,7 +1334,7 @@ with col_analysis:
             step=0.1,
             key='deconv_noise_offset',
             on_change=run_pipeline,
-            help="Noise offset to prevent baseline noise from being selected as pure variables."
+            help="Adds a small constant offset when calculating variable purity during the SIMPLISMA initial guess step. Example: Increasing this reduces the chance of selecting pure noise as a starting point for deconvolution, keeping the focus on actual peaks, but setting it too high might cause you to miss very small real peaks in a noisy background."
         )
         st.number_input(
             "Minimum Peak Area", 
@@ -1332,7 +1342,7 @@ with col_analysis:
             step=10000.0,
             key='deconv_min_area',
             on_change=run_pipeline,
-            help="Discard resolved components with an integrated area below this value."
+            help="The absolute minimum area threshold a deconvoluted peak's profile must meet to be retained in the final list. Example: Raising this value will aggressively filter out small, insignificant peaks from the final list, giving a cleaner summary of only your major constituents."
         )
 
     with st.expander("Identification"):
@@ -1348,7 +1358,7 @@ with col_analysis:
                 max_value=1000,
                 value=st.session_state['id_forward_score'],
                 step=10,
-                help="Minimum forward match score (0-1000)."
+                help="Determines how similar the candidate's full experimental spectrum must be to the library spectrum based on a cosine similarity score (0-999). Example: Increasing this to 900 guarantees high overall spectral similarity but may miss compounds whose spectra are slightly distorted by co-eluting contaminants."
             )
         with c_rev:
              st.session_state['id_reverse_score'] = st.number_input(
@@ -1357,27 +1367,27 @@ with col_analysis:
                 max_value=1000,
                 value=st.session_state['id_reverse_score'],
                 step=10,
-                help="Minimum reverse match score (0-1000)."
+                help="Determines spectral similarity based ONLY on the m/z peaks that are present in the library entry, ignoring any extra peaks found in your sample. Example: Setting this lower than the forward score allows the system to confidently match compounds even when the experimental peak is unavoidably contaminated by neighboring impurities."
             )
 
         st.session_state['id_column'] = st.selectbox(
             "Column",
             ["DB1-like", "DB5-like", "DBWax-like"],
             index=["DB1-like", "DB5-like", "DBWax-like"].index(st.session_state['id_column']),
-            help="Select the column type used for analysis. Used for RI calculation."
+            help="Selects the stationary phase column type (e.g., DB5-like). This ensures that retention indices generated from the sample can be correctly compared against the specific reference library values for that chemistry."
         )
 
         st.session_state['id_ri_penalty'] = st.selectbox(
             "RI Penalty",
             ["none", "light", "standard", "heavy"],
             index=["none", "light", "standard", "heavy"].index(st.session_state['id_ri_penalty']),
-            help="Penalize matches with larger retention index deviations."
+            help="Determines the strictness of the retention index tolerance window (\"None\", \"Light\", \"Standard\", \"Heavy\"). Example: Changing this to \"Heavy\" strictly enforces RI matching within a very tight window, reducing false compound identifications. However, it might reject correct matches if your chromatogram's RI calibration is slightly off."
         )
 
         st.session_state['id_exclude_by_kingdom'] = st.checkbox(
             "Exclude compounds not found in kingdom",
             value=st.session_state['id_exclude_by_kingdom'],
-            help="Exclude compounds that are not known to exist in the selected kingdom."
+            help="Filters match candidates depending on their biological kingdom origin, if that metadata is provided in the library. Example: Selecting \"plant\" will remove potential synthetic or mammalian candidates from the matching pool, reducing unlikely false positives."
         )
 
         if st.session_state['id_exclude_by_kingdom']:
@@ -1385,12 +1395,12 @@ with col_analysis:
                 "Kingdom",
                 ["plant", "animal", "fungi", "bacteria/archaea"],
                 index=["plant", "animal", "fungi", "bacteria/archaea"].index(st.session_state['id_kingdom']),
-                help="Select the biological kingdom to filter candidates."
+                help="Filters match candidates depending on their biological kingdom origin, if that metadata is provided in the library. Example: Selecting \"plant\" will remove potential synthetic or mammalian candidates from the matching pool, reducing unlikely false positives."
             )
 
     with st.expander("Batch analysis"):
         # Step 1: Load Alkane Standard
-        if st.button("① ⍐", help="1. Load Alkane Standard", key="btn_load_alkane", use_container_width=True):
+        if st.button("1. Load Alkane Standard", help="1. Load Alkane Standard", key="btn_load_alkane", use_container_width=True):
             import subprocess, sys
             script = """import tkinter as tk
 from tkinter import filedialog
@@ -1412,7 +1422,7 @@ print(p)
             st.success(f"Standard loaded: {os.path.basename(st.session_state['batch_std_path'])}")
             
             # Step 2: Load CDF Samples (only available if Alkane is loaded)
-            if st.button("② ⍐", help="2. Load CDF Samples", key="btn_load_samples", use_container_width=True):
+            if st.button("2. Load CDF Samples", help="2. Load CDF Samples", key="btn_load_samples", use_container_width=True):
                 import subprocess, sys
                 script = """import tkinter as tk
 from tkinter import filedialog
@@ -1437,7 +1447,7 @@ print("|".join(p))
             
             # Step 3: Run Batch (only available if both are loaded)
             if st.session_state.get('batch_std_path'):
-                if st.button("③ ▶", help="3. Run Batch Analysis", key="btn_run_batch", use_container_width=True, type="primary"):
+                if st.button("3. Run Batch Analysis", help="3. Run Batch Analysis", key="btn_run_batch", use_container_width=True, type="primary"):
                     run_batch_analysis(st.session_state['batch_std_path'], st.session_state['batch_cdf_paths'])
 
 

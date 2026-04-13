@@ -1,4 +1,23 @@
-# ChEvE Application Guide
+# Bridge MS
+
+**Bridge MS** is a powerful software tool designed for GCMS data analysis. Its primary aim is to *bridge* the gap between the need for large-scale automation and processing of huge datasets, while retaining the capacity to perform high-quality, in-depth analysis of individual samples. 
+
+While designed with volatiles in mind, Bridge MS is highly flexible and can be parameterized to handle other classes of compounds as well.
+
+It is built around two main pillars:
+1. **User-Friendly Interface**: An interactive viewer that allows for easy navigation, visualization, and manual analysis of individual GCMS samples.
+2. **Powerful Processing Pipeline**: A modular data processing pipeline that can be customized to handle various experimental setups.
+
+## Features
+
+- **Robust Pre-processing**: Includes capabilities for data compression, baseline noise reduction, column bleed correction, and automated removal of common GCMS contaminants (like water, nitrogen, oxygen, argon, and CO2).
+- **Advanced Deconvolution**: Extracts pure compound spectra from complex co-eluting peaks using Multivariate Curve Resolution (MCR-ALS).
+- **Compound Identification**: Matches deconvoluted spectra against reference mass spectral libraries (like MoNA) using a rapid sparse matrix-based cosine similarity calculation. It effectively applies dynamic Retention Index (RI) tolerance windows and reverse-score masking.
+- **Batch Analysis**: Apply your customized analytical pipeline to multiple samples simultaneously.
+
+## Documentation
+
+For an in-depth understanding of how to configure the pipeline, adjust variables, and understand the core algorithms, please refer to the **[Bridge MS User Manual](MANUAL.md)**.
 
 ## Installation
 
@@ -17,11 +36,3 @@ streamlit run app.py
 ```
 
 This will automatically open the application in your default web browser at `http://localhost:8501`.
-
-## Headless Testing
-
-To verify the core functionality without the UI:
-
-```bash
-python test_headless.py
-```

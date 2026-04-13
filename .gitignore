@@ -1,11 +1,34 @@
-﻿*.CDF
-TestData/
+*.CDF
 __pycache__/
-output.txt
 .DS_Store
+
+# Temporary output and logs
+*.log
+*.err
+*.png
+*.html
+*.txt
+!requirements.txt
+!manual.txt
+!MANUAL.md
+!README.md
+
+# Streamlit configurations
+.streamlit/
+
+# Internal Developer Notes
+docs/developer_notes/
+
+# MassSpecLibraries (pkl is NOT ignored per user command)
 MassSpec libraries/CASfinder/
 CASfinder/
 MassSpecLibs/nist_gc.csv
 MassSpecLibs/inchikey_to_cas_dict.json.gz
 MassSpecLibs/nist_compounds.csv
 MassSpecLibs/MoNA-export-GC-MS_Spectra.msp
+
+# Empty directories we want to keep
+TestData/*
+!TestData/.gitkeep
+MSdata_raw/*
+!MSdata_raw/.gitkeep

@@ -1,0 +1,13 @@
+# Datasets and Raw Data
+MassSpecLibs/
+*.csv
+*.pkl
+*.gz
+*.msp
+
+# Raw samples for testing
+TestData/
+*.CDF
+*.msp
+*.csv
+*.pkl

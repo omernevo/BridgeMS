@@ -639,44 +639,66 @@ def view_library_dialog(library_choice, theme):
                     st.session_state['show_append_uploader'] = not st.session_state.get('show_append_uploader', False)
                     
             if st.session_state.get('show_append_uploader', False):
-                uploaded_msp = st.file_uploader("Upload MSP file to append", type=['msp'], key="append_lib_uploader")
-                if uploaded_msp is not None:
-                    with st.spinner("Parsing MSP file..."):
-                        # Save temp file
-                        temp_dir = tempfile.mkdtemp()
-                        temp_path = os.path.join(temp_dir, uploaded_msp.name)
-                        with open(temp_path, "wb") as f:
-                            f.write(uploaded_msp.getbuffer())
-                        
-                        try:
-                            # Parse new records
-                            new_df = parse_msp(temp_path)
-                            if not new_df.empty:
-                                
-                                # Append to existing and save back to pickle
-                                df = pd.concat([df, new_df], ignore_index=True)
-                                df.to_pickle(lib_path)
-                                
-                                # Clear cache so it reloads fresh
-                                load_global_library.clear()
-                                st.session_state['show_append_uploader'] = False
-                                st.session_state['library_append_success'] = len(new_df)
-                                st.rerun(scope="fragment")
-                            else:
-                                st.warning("No valid records found in the uploaded MSP file.")
-                        except Exception as e:
-                            st.error(f"Error parsing MSP file: {str(e)}")
-                        finally:
-                            # Cleanup
-                            if os.path.exists(temp_path):
-                                os.remove(temp_path)
+                if not st.session_state.get('nist_terms_approved', False):
+                    st.warning(
+                        "Appending a mass spec library (MONA or others) will be followed by an extraction of retention index values (RI) from the NIST WebBook (https://webbook.nist.gov/chemistry/). \n\n"
+                        "By clicking \"I approve\" below, you confirm that:\n"
+                        "- You understand that this software automates the retrieval of Retention Index (RI) data directly from the public NIST Chemistry WebBook.\n"
+                        "- You acknowledge that the NIST Chemistry WebBook compilation is protected by U.S. copyright (15 U.S.C. § 290e), and agree to comply with NIST's Terms of Service regarding data access.\n"
+                        "- You confirm that your retrieval and use of this data is strictly for non-commercial, academic research purposes\n"
+                        "- You accept full responsibility for the network requests initiated by the local machine and IP address. I understand that the tool acts only as a conduit for your personal data retrieval and not for further distribution"
+                    )
+                    c1, c2 = st.columns(2)
+                    with c1:
+                        if st.button("I approve", type="primary"):
+                            st.session_state['nist_terms_approved'] = True
+                            st.rerun(scope="fragment")
+                    with c2:
+                        if st.button("I do not approve"):
+                            st.session_state['show_append_uploader'] = False
+                            st.rerun(scope="fragment")
+                else:
+                    uploaded_msp = st.file_uploader("Upload MSP file to append", type=['msp'], key="append_lib_uploader")
+                    if uploaded_msp is not None:
+                        with st.spinner("Parsing MSP file..."):
+                            # Save temp file
+                            temp_dir = tempfile.mkdtemp()
+                            temp_path = os.path.join(temp_dir, uploaded_msp.name)
+                            with open(temp_path, "wb") as f:
+                                f.write(uploaded_msp.getbuffer())
+                            
+                            try:
+                                # Parse new records
+                                new_df = parse_msp(temp_path)
+                                if not new_df.empty:
+                                    
+                                    # Append to existing and save back to pickle
+                                    df = pd.concat([df, new_df], ignore_index=True)
+                                    df.to_pickle(lib_path)
+                                    
+                                    # Clear cache so it reloads fresh
+                                    load_global_library.clear()
+                                    st.session_state['show_append_uploader'] = False
+                                    st.session_state['library_append_success'] = len(new_df)
+                                    st.rerun(scope="fragment")
+                                else:
+                                    st.warning("No valid records found in the uploaded MSP file.")
+                            except Exception as e:
+                                st.error(f"Error parsing MSP file: {str(e)}")
+                            finally:
+                                # Cleanup
+                                if os.path.exists(temp_path):
+                                    os.remove(temp_path)
 
             # Use columns to split viewer 50/50
             col_list, col_spec = st.columns([1, 1])
             
             with col_list:
                 st.markdown("### Entries")
-                st.write(f"{len(df)} entries")
+                
+                ri_cols = [c for c in ['DB1 RI', 'DB5 RI', 'DBWax RI'] if c in df.columns]
+                num_with_ri = df[ri_cols].replace("", pd.NA).notna().any(axis=1).sum() if ri_cols else 0
+                st.write(f"{len(df)} entries; {num_with_ri} with RI")
                 
                 # Order as requested: Name, CAS, RI averages, InChiKey, Formula
                 display_cols = ['Name', 'CAS', 'DB1 RI', 'DB5 RI', 'DBWax RI', 'InChiKey', 'Formula']

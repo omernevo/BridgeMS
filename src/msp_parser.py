@@ -8,6 +8,8 @@ import io
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from bs4 import BeautifulSoup
+import time
+import random
 
 _NIST_DB1_CAS_DICT = None
 _NIST_DB5_CAS_DICT = None
@@ -284,19 +286,16 @@ def parse_msp(file_path, inchikey_dict_path="MassSpecLibs/inchikey_to_cas_dict.j
     
     return df
 
-def _fetch_missing_nist_web_ri_parallel(df, max_workers=10):
+def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
     if 'DB1-like' not in df.columns or 'DB5-like' not in df.columns or 'DBWax-like' not in df.columns:
         return df
 
-    r = lambda c: df[c].apply(lambda x: len(x) > 0 if isinstance(x, list) else False)
-    has_any_ri = r('DB1-like') | r('DB5-like') | r('DBWax-like')
-    
-    missing_idx = df[~has_any_ri].index.tolist()
+    missing_idx = df.index.tolist()
     if not missing_idx:
-        print("No missing RIs to fetch from web.")
+        print("No compounds to fetch from web.")
         return df
         
-    print(f"Checking {len(missing_idx)} compounds against NIST WebBook online...")
+    print(f"Checking all {len(missing_idx)} compounds against NIST WebBook online...")
     
     def fetch_for_idx(idx):
         row = df.loc[idx]
@@ -325,6 +324,7 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=10):
         
         for url in urls_to_try:
             try:
+                time.sleep(random.uniform(2.0, 4.0))  # Forced delay to prevent IP ban
                 r_resp = requests.get(url, headers=headers, timeout=10)
                 if r_resp.status_code == 200 and "Gas Chromatography" in r_resp.text:
                     if "<title>Registry Number Not Found</title>" not in r_resp.text and "Name Not Found" not in r_resp.text and "No matching species" not in r_resp.text:

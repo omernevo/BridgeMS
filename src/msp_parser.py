@@ -11,64 +11,7 @@ from bs4 import BeautifulSoup
 import time
 import random
 
-_NIST_DB1_CAS_DICT = None
-_NIST_DB5_CAS_DICT = None
-_NIST_DBWAX_CAS_DICT = None
-_NIST_DB1_NAME_DICT = None
-_NIST_DB5_NAME_DICT = None
-_NIST_DBWAX_NAME_DICT = None
-
-def _load_nist_gc_data(compounds_path="MassSpecLibs/nist_compounds.csv", gc_path="MassSpecLibs/nist_gc.csv"):
-    global _NIST_DB1_CAS_DICT, _NIST_DB5_CAS_DICT, _NIST_DBWAX_CAS_DICT
-    global _NIST_DB1_NAME_DICT, _NIST_DB5_NAME_DICT, _NIST_DBWAX_NAME_DICT
-    if _NIST_DB1_CAS_DICT is not None:
-        return
-        
-    print("Loading NIST GC data for retention indices...")
-    try:
-        if not os.path.exists(compounds_path) or not os.path.exists(gc_path):
-            print(f"Warning: {compounds_path} or {gc_path} not found. Skipping GC NIST RI loading.")
-            _NIST_DB1_CAS_DICT, _NIST_DB5_CAS_DICT, _NIST_DBWAX_CAS_DICT = {}, {}, {}
-            _NIST_DB1_NAME_DICT, _NIST_DB5_NAME_DICT, _NIST_DBWAX_NAME_DICT = {}, {}, {}
-            return
-
-        nst_comp = pd.read_csv(compounds_path, usecols=['ID', 'cas_rn', 'name'], dtype={'cas_rn': str, 'name': str})
-        nst_gc = pd.read_csv(gc_path, usecols=['Compound ID', 'Active phase', 'Temperature regime', 'I'])
-        
-        merged = nst_gc.merge(nst_comp, left_on='Compound ID', right_on='ID', how='inner')
-        merged = merged[merged['Temperature regime'].astype(str).str.lower() != 'isothermal']
-        merged = merged.dropna(subset=['I', 'Active phase'])
-        
-        merged['cas_rn'] = merged['cas_rn'].fillna('').astype(str).str.strip()
-        merged['name'] = merged['name'].fillna('').astype(str).str.strip().str.lower()
-        
-        ap = merged['Active phase'].str.lower()
-        db1_mask = ap.str.contains('db-1', na=False)
-        db5_mask = ap.str.contains('db-5', na=False)
-        dbwax_mask = ap.str.contains('db-wax', na=False)
-        
-        def group_to_dict(df_masked, key_col):
-            valid = df_masked[df_masked[key_col] != '']
-            return valid.groupby(key_col)['I'].apply(list).to_dict()
-
-        _NIST_DB1_CAS_DICT = group_to_dict(merged[db1_mask], 'cas_rn')
-        _NIST_DB5_CAS_DICT = group_to_dict(merged[db5_mask], 'cas_rn')
-        _NIST_DBWAX_CAS_DICT = group_to_dict(merged[dbwax_mask], 'cas_rn')
-
-        _NIST_DB1_NAME_DICT = group_to_dict(merged[db1_mask], 'name')
-        _NIST_DB5_NAME_DICT = group_to_dict(merged[db5_mask], 'name')
-        _NIST_DBWAX_NAME_DICT = group_to_dict(merged[dbwax_mask], 'name')
-        
-        print(f"Loaded NIST GC RIs: DB1 ({len(_NIST_DB1_CAS_DICT)} CAS, {len(_NIST_DB1_NAME_DICT)} Names), "
-              f"DB5 ({len(_NIST_DB5_CAS_DICT)} CAS, {len(_NIST_DB5_NAME_DICT)} Names), "
-              f"DBWax ({len(_NIST_DBWAX_CAS_DICT)} CAS, {len(_NIST_DBWAX_NAME_DICT)} Names)")
-    except Exception as e:
-        print(f"Failed to load or process NIST GC data: {e}")
-        _NIST_DB1_CAS_DICT, _NIST_DB5_CAS_DICT, _NIST_DBWAX_CAS_DICT = {}, {}, {}
-        _NIST_DB1_NAME_DICT, _NIST_DB5_NAME_DICT, _NIST_DBWAX_NAME_DICT = {}, {}, {}
-
 def parse_msp(file_path, inchikey_dict_path="MassSpecLibs/inchikey_to_cas_dict.json.gz"):
-    _load_nist_gc_data()
     """
     Parses an MSP formatted mass spectrum library and extracts data into a pandas DataFrame.
     
@@ -253,32 +196,10 @@ def parse_msp(file_path, inchikey_dict_path="MassSpecLibs/inchikey_to_cas_dict.j
         except Exception as e:
             print(f"Warning: Failed to apply InChiKey CAS lookup dictionary: {e}")
             
-    # Apply NIST GC Data
-    if _NIST_DB1_CAS_DICT is not None:
-        def get_ri_lists(cas_series, name_series, cas_dict, name_dict):
-            out = []
-            for cas, name in zip(cas_series, name_series):
-                res = []
-                cas_str = str(cas).strip() if pd.notna(cas) else ""
-                if cas_str and cas_str in cas_dict:
-                    res.extend(cas_dict[cas_str])
-                
-                name_str = str(name).strip().lower() if pd.notna(name) else ""
-                if name_str and name_str in name_dict:
-                    res.extend(name_dict[name_str])
-                    
-                # Store unique items preserving order
-                out.append(list(dict.fromkeys(res)))
-            return out
-
-        if 'CAS' in df.columns and 'Name' in df.columns:
-            df['DB1-like'] = get_ri_lists(df['CAS'], df['Name'], _NIST_DB1_CAS_DICT, _NIST_DB1_NAME_DICT)
-            df['DB5-like'] = get_ri_lists(df['CAS'], df['Name'], _NIST_DB5_CAS_DICT, _NIST_DB5_NAME_DICT)
-            df['DBWax-like'] = get_ri_lists(df['CAS'], df['Name'], _NIST_DBWAX_CAS_DICT, _NIST_DBWAX_NAME_DICT)
-        elif 'CAS' in df.columns:
-            df['DB1-like'] = get_ri_lists(df['CAS'], [None]*len(df), _NIST_DB1_CAS_DICT, _NIST_DB1_NAME_DICT)
-            df['DB5-like'] = get_ri_lists(df['CAS'], [None]*len(df), _NIST_DB5_CAS_DICT, _NIST_DB5_NAME_DICT)
-            df['DBWax-like'] = get_ri_lists(df['CAS'], [None]*len(df), _NIST_DBWAX_CAS_DICT, _NIST_DBWAX_NAME_DICT)
+    # Initialize RI columns
+    df['DB1-like'] = [[] for _ in range(len(df))]
+    df['DB5-like'] = [[] for _ in range(len(df))]
+    df['DBWax-like'] = [[] for _ in range(len(df))]
             
     # ------ Web Scraping Fallback for missing RIs ------
     print("\nStarting NIST web fallback for missing RIs...")
@@ -333,6 +254,13 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
                         
                         found_any_in_tables = False
                         for t in tables:
+                            # Filter by table title
+                            aria_label = t.get('aria-label', '').lower()
+                            if 'kovats' in aria_label or 'isotherm' in aria_label:
+                                continue
+                            if 'van den dool' not in aria_label and 'normal alkane' not in aria_label:
+                                continue
+                                
                             # 1. Find the preceding h2 for the Active Phase
                             h2 = t.find_previous_sibling('h2')
                             phase = h2.text.strip().lower() if h2 else ''
@@ -350,17 +278,16 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
                                 vals = df_t['Value'].dropna().tolist()
                             
                             if vals:
-                                found_any_in_tables = True
                                 # Categorize properly
                                 if 'db-1' in phase or 'db1' in phase or 'hp-1' in phase or 'rtx-1' in phase or 'cp-sil 5' in phase or 'squalane' in phase:
                                     result['DB1'].extend(vals)
+                                    found_any_in_tables = True
                                 elif 'db-5' in phase or 'db5' in phase or 'hp-5' in phase or 'rtx-5' in phase or 'cp-sil 8' in phase or 'se-54' in phase:
                                     result['DB5'].extend(vals)
+                                    found_any_in_tables = True
                                 elif 'wax' in phase or 'ffap' in phase or 'carbo' in phase or 'peg' in phase:
                                     result['DBWax'].extend(vals)
-                                else:
-                                    # Fallback 
-                                    result['DB5'].extend(vals)
+                                    found_any_in_tables = True
                                 
                         if found_any_in_tables:
                             result['found'] = True

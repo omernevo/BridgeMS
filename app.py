@@ -622,11 +622,16 @@ def view_library_dialog(library_choice, theme):
     if library_choice == "Global library":
         lib_path = "MassSpecLibs/global_MS_lib.pkl"
         if not os.path.exists(lib_path):
-            st.error(f"Global library not found at: {lib_path}")
-            return
+            os.makedirs(os.path.dirname(lib_path), exist_ok=True)
+            pd.DataFrame(columns=[
+                'Name', 'CAS', 'Formula', 'MW', 'InChiKey', 
+                'DB1-like', 'DB5-like', 'DBWax-like', 'mz', 'intensity'
+            ]).to_pickle(lib_path)
             
         try:
             df = load_global_library(lib_path)
+            if df.empty:
+                st.info("Library empty. Load MSP file to start. You may start with the freely available MONA library included in this edition (MassSpecLibs/MoNA-export-gc-ms-Spectra.MSP), which includes about 19k entries. \n\nNOTE: The system will then attempt to retrieve retention index data (RI) for all compounds. This may be a lengthy process (up to 24h).")
             
             if st.session_state.get('library_append_success'):
                 st.success(f"Successfully appended {st.session_state['library_append_success']} records!")
@@ -673,7 +678,7 @@ def view_library_dialog(library_choice, theme):
                                 if not new_df.empty:
                                     
                                     # Append to existing and save back to pickle
-                                    df = pd.concat([df, new_df], ignore_index=True)
+                                    df = new_df if df.empty else pd.concat([df, new_df], ignore_index=True)
                                     df.to_pickle(lib_path)
                                     
                                     # Clear cache so it reloads fresh

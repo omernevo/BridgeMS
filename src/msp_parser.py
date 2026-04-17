@@ -200,6 +200,7 @@ def parse_msp(file_path, inchikey_dict_path="MassSpecLibs/inchikey_to_cas_dict.j
     df['DB1-like'] = [[] for _ in range(len(df))]
     df['DB5-like'] = [[] for _ in range(len(df))]
     df['DBWax-like'] = [[] for _ in range(len(df))]
+    df['nist_ri_extracted'] = 'no'
             
     # ------ Web Scraping Fallback for missing RIs ------
     print("\nStarting NIST web fallback for missing RIs...")
@@ -211,7 +212,10 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
     if 'DB1-like' not in df.columns or 'DB5-like' not in df.columns or 'DBWax-like' not in df.columns:
         return df
 
-    missing_idx = df.index.tolist()
+    if 'nist_ri_extracted' not in df.columns:
+        df['nist_ri_extracted'] = 'no'
+
+    missing_idx = df[df['nist_ri_extracted'] != 'yes'].index.tolist()
     if not missing_idx:
         print("No compounds to fetch from web.")
         return df
@@ -245,53 +249,58 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
         
         for url in urls_to_try:
             try:
-                time.sleep(random.uniform(2.0, 4.0))  # Forced delay to prevent IP ban
+                time.sleep(random.uniform(0.5, 1.5))  # Reduced delay for optimized extraction
                 r_resp = requests.get(url, headers=headers, timeout=10)
-                if r_resp.status_code == 200 and "Gas Chromatography" in r_resp.text:
-                    if "<title>Registry Number Not Found</title>" not in r_resp.text and "Name Not Found" not in r_resp.text and "No matching species" not in r_resp.text:
-                        soup = BeautifulSoup(r_resp.text, 'html.parser')
-                        tables = soup.find_all('table', {'class': 'data'})
+                
+                if r_resp.status_code == 200:
+                    not_found = ("<title>Registry Number Not Found</title>" in r_resp.text or 
+                                 "Name Not Found" in r_resp.text or 
+                                 "No matching species" in r_resp.text)
+                    
+                    if not not_found:
+                        if "Gas Chromatography" in r_resp.text:
+                            soup = BeautifulSoup(r_resp.text, 'html.parser')
+                            tables = soup.find_all('table', {'class': 'data'})
+                            
+                            found_any_in_tables = False
+                            for t in tables:
+                                # Filter by table title
+                                aria_label = t.get('aria-label', '').lower()
+                                if 'kovats' in aria_label or 'isotherm' in aria_label:
+                                    continue
+                                if 'van den dool' not in aria_label and 'normal alkane' not in aria_label:
+                                    continue
+                                    
+                                # Convert raw table HTML back to Pandas dataframe
+                                try:
+                                    df_t = pd.read_html(io.StringIO(str(t)))[0]
+                                except Exception:
+                                    continue
+                                    
+                                val_col = 'I' if 'I' in df_t.columns else ('Value' if 'Value' in df_t.columns else None)
+                                if not val_col or 'Active phase' not in df_t.columns:
+                                    continue
+                                    
+                                for _, row in df_t.dropna(subset=[val_col, 'Active phase']).iterrows():
+                                    v = row[val_col]
+                                    phase_row = str(row['Active phase']).lower()
+                                    
+                                    # Categorize properly
+                                    if 'db-1' in phase_row or 'db1' in phase_row or 'hp-1' in phase_row or 'rtx-1' in phase_row or 'cp-sil 5' in phase_row or 'squalane' in phase_row:
+                                        result['DB1'].append(v)
+                                        found_any_in_tables = True
+                                    elif 'db-5' in phase_row or 'db5' in phase_row or 'hp-5' in phase_row or 'rtx-5' in phase_row or 'cp-sil 8' in phase_row or 'se-54' in phase_row:
+                                        result['DB5'].append(v)
+                                        found_any_in_tables = True
+                                    elif 'wax' in phase_row or 'ffap' in phase_row or 'carbo' in phase_row or 'peg' in phase_row:
+                                        result['DBWax'].append(v)
+                                        found_any_in_tables = True
+                                    
+                            if found_any_in_tables:
+                                result['found'] = True
                         
-                        found_any_in_tables = False
-                        for t in tables:
-                            # Filter by table title
-                            aria_label = t.get('aria-label', '').lower()
-                            if 'kovats' in aria_label or 'isotherm' in aria_label:
-                                continue
-                            if 'van den dool' not in aria_label and 'normal alkane' not in aria_label:
-                                continue
-                                
-                            # 1. Find the preceding h2 for the Active Phase
-                            h2 = t.find_previous_sibling('h2')
-                            phase = h2.text.strip().lower() if h2 else ''
-                            
-                            # 2. Convert raw table HTML back to Pandas dataframe
-                            try:
-                                df_t = pd.read_html(io.StringIO(str(t)))[0]
-                            except Exception:
-                                continue
-                                
-                            vals = []
-                            if 'I' in df_t.columns: 
-                                vals = df_t['I'].dropna().tolist()
-                            elif 'Value' in df_t.columns: 
-                                vals = df_t['Value'].dropna().tolist()
-                            
-                            if vals:
-                                # Categorize properly
-                                if 'db-1' in phase or 'db1' in phase or 'hp-1' in phase or 'rtx-1' in phase or 'cp-sil 5' in phase or 'squalane' in phase:
-                                    result['DB1'].extend(vals)
-                                    found_any_in_tables = True
-                                elif 'db-5' in phase or 'db5' in phase or 'hp-5' in phase or 'rtx-5' in phase or 'cp-sil 8' in phase or 'se-54' in phase:
-                                    result['DB5'].extend(vals)
-                                    found_any_in_tables = True
-                                elif 'wax' in phase or 'ffap' in phase or 'carbo' in phase or 'peg' in phase:
-                                    result['DBWax'].extend(vals)
-                                    found_any_in_tables = True
-                                
-                        if found_any_in_tables:
-                            result['found'] = True
-                            break
+                        # Stop searching fallback URLs: we already found the compound page
+                        break
             except Exception:
                 pass
         
@@ -311,6 +320,7 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
                 df.at[idx, 'DB1-like'] = list(dict.fromkeys(df.at[idx, 'DB1-like'] + res['DB1']))
                 df.at[idx, 'DB5-like'] = list(dict.fromkeys(df.at[idx, 'DB5-like'] + res['DB5']))
                 df.at[idx, 'DBWax-like'] = list(dict.fromkeys(df.at[idx, 'DBWax-like'] + res['DBWax']))
+                df.at[idx, 'nist_ri_extracted'] = 'yes'
 
     print(f"Web scraping complete. Rescued RIs for {success_count} compounds.")
     return df

@@ -625,7 +625,7 @@ def view_library_dialog(library_choice, theme):
             os.makedirs(os.path.dirname(lib_path), exist_ok=True)
             pd.DataFrame(columns=[
                 'Name', 'CAS', 'Formula', 'MW', 'InChiKey', 
-                'DB1-like', 'DB5-like', 'DBWax-like', 'mz', 'intensity'
+                'DB1-like', 'DB5-like', 'DBWax-like', 'mz', 'intensity', 'nist_ri_extracted'
             ]).to_pickle(lib_path)
             
         try:
@@ -878,6 +878,8 @@ def extract_data_to_csv():
                         "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
                         "area": f"{area:.1f}",
                         "Suggested ID": row.get('Name', 'Unknown'),
+                        "CAS": row.get('CAS', ''),
+                        "InChiKey": row.get('InChiKey', ''),
                         "corresponding forward match": row.get('Forward_Score', ''),
                         "corresponding reverse match": row.get('Reverse_Score', ''),
                         "RI match": row.get('RI Verified', '')
@@ -891,6 +893,8 @@ def extract_data_to_csv():
                 "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
                 "area": f"{area:.1f}",
                 "Suggested ID": "unknown",
+                "CAS": "",
+                "InChiKey": "",
                 "corresponding forward match": "",
                 "corresponding reverse match": "",
                 "RI match": ""
@@ -1044,6 +1048,8 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
                                     "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
                                     "area": f"{area:.1f}",
                                     "Suggested ID": row.get('Name', 'Unknown'),
+                                    "CAS": row.get('CAS', ''),
+                                    "InChiKey": row.get('InChiKey', ''),
                                     "corresponding forward match": row.get('Forward_Score', ''),
                                     "corresponding reverse match": row.get('Reverse_Score', ''),
                                     "RI match": row.get('RI Verified', '')
@@ -1056,6 +1062,8 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
                             "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
                             "area": f"{area:.1f}",
                             "Suggested ID": "unknown",
+                            "CAS": "",
+                            "InChiKey": "",
                             "corresponding forward match": "",
                             "corresponding reverse match": "",
                             "RI match": ""

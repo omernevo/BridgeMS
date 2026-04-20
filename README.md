@@ -8,6 +8,8 @@ It is built around two main pillars:
 1. **User-Friendly Interface**: An interactive viewer that allows for easy navigation, visualization, and manual analysis of individual GCMS samples.
 2. **Powerful Processing Pipeline**: A modular data processing pipeline that can be customized to handle various experimental setups.
 
+Bridge MS is designed and developed by Omer Nevo. It is largly vibe coded by Gemini 3.1 on Google Antigravity.
+
 ## Features
 
 - **Robust Pre-processing**: Includes capabilities for data compression, baseline noise reduction, column bleed correction, and automated removal of common GCMS contaminants (like water, nitrogen, oxygen, argon, and CO2).

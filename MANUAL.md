@@ -7,6 +7,8 @@ It is built around two main pillars:
 1. A user-friendly interface that allows for easy navigation and analysis of individual samples.
 2. A flexible and powerful data processing pipeline that can be customized to handle different experimental setups.
 
+Bridge MS is designed and developed by Omer Nevo. It is largly vibe coded by Gemini 3.1 on Google Antigravity.
+
 ## Pipeline
 The pipeline is the key to the flexibility of Bridge MS. It is a modular system that can be customized to handle different experimental setups. It is built around a logical series of actions that apply either to both visualizer (1) and analyzer (2), or only to the latter. The pipeline is automatically applied to the sample when loaded or when values change when the user hits "refresh".
 

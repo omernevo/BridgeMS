@@ -19,13 +19,13 @@ __pycache__/
 # Internal Developer Notes
 docs/developer_notes/
 
-# MassSpecLibraries (pkl is NOT ignored per user command)
+# MassSpecLibraries 
 MassSpec libraries/CASfinder/
 CASfinder/
 MassSpecLibs/nist_gc.csv
 MassSpecLibs/inchikey_to_cas_dict.json.gz
 MassSpecLibs/nist_compounds.csv
-MassSpecLibs/MoNA-export-GC-MS_Spectra.msp
+global_MS_lib.pkl
 
 # Empty directories we want to keep
 TestData/*

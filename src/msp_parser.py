@@ -258,6 +258,19 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
                                  "No matching species" in r_resp.text)
                     
                     if not not_found:
+                        if "<title>Search Results</title>" in r_resp.text:
+                            soup = BeautifulSoup(r_resp.text, 'html.parser')
+                            for a in soup.find_all('a', href=True):
+                                href = a['href']
+                                if 'cbook.cgi?ID=' in href:
+                                    next_url = urllib.parse.urljoin(url, href)
+                                    if 'Mask=2000' not in next_url:
+                                        next_url += '&Mask=2000' if '?' in next_url else '?Mask=2000'
+                                    if next_url not in urls_to_try:
+                                        urls_to_try.append(next_url)
+                                    break
+                            continue
+                            
                         if "Gas Chromatography" in r_resp.text:
                             soup = BeautifulSoup(r_resp.text, 'html.parser')
                             tables = soup.find_all('table', {'class': 'data'})
@@ -266,11 +279,9 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
                             for t in tables:
                                 # Filter by table title
                                 aria_label = t.get('aria-label', '').lower()
-                                if 'kovats' in aria_label or 'isotherm' in aria_label:
+                                if 'isotherm' in aria_label:
                                     continue
-                                if 'van den dool' not in aria_label and 'normal alkane' not in aria_label:
-                                    continue
-                                    
+                                
                                 # Convert raw table HTML back to Pandas dataframe
                                 try:
                                     df_t = pd.read_html(io.StringIO(str(t)))[0]
@@ -298,9 +309,8 @@ def _fetch_missing_nist_web_ri_parallel(df, max_workers=2):
                                     
                             if found_any_in_tables:
                                 result['found'] = True
-                        
-                        # Stop searching fallback URLs: we already found the compound page
-                        break
+                                # Stop searching fallback URLs: we successfully found data
+                                break
             except Exception:
                 pass
         

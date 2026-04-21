@@ -825,7 +825,7 @@ def load_cdf_file(uploaded_file):
         return None
 
 @st.dialog("Extract Data", width="large")
-def extract_data_to_csv():
+def extract_data_to_excel():
     loader = st.session_state.get('loader')
     matcher = st.session_state.get('library_matcher')
     
@@ -853,8 +853,18 @@ def extract_data_to_csv():
         comp_spectrum = peak['Spectrum']
         mask_s = loader.mz_axis >= 39.0
         comp_mz = loader.mz_axis[mask_s]
-        comp_int = comp_spectrum[mask_s]
+        comp_int = comp_spectrum[mask_s].copy()
         
+        # Scale to base peak = 100% (standard MS format)
+        if len(comp_int) > 0 and np.max(comp_int) > 0:
+            comp_int = (comp_int / np.max(comp_int)) * 100.0
+        
+        mz_dict = {str(mz_val): 0.0 for mz_val in range(30, 401)}
+        for p_mz, p_int in zip(comp_mz, comp_int):
+            mz_round = int(round(p_mz))
+            if 30 <= mz_round <= 400:
+                mz_dict[str(mz_round)] += float(p_int)
+                
         has_matches = False
         
         if len(comp_mz) > 0 and np.max(comp_int) > 0:
@@ -871,60 +881,74 @@ def extract_data_to_csv():
             if not results_df.empty:
                 has_matches = True
                 for _, row in results_df.iterrows():
-                    rows.append({
+                    ri_match_str = row.get('RI Verified', '')
+                    try:
+                        ri_match_num = float(ri_match_str)
+                    except (ValueError, TypeError):
+                        ri_match_num = ri_match_str
+                        
+                    row_dict = {
                         "sample file": st.session_state.get('file_name', 'Unknown'),
                         "Compound#": comp_id,
-                        "Retention time": f"{rt:.3f}",
-                        "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
-                        "area": f"{area:.1f}",
+                        "Retention time": float(f"{rt:.3f}"),
+                        "Retention index": float(f"{ri:.1f}") if pd.notna(ri) else "",
+                        "area": float(f"{area:.1f}"),
                         "Suggested ID": row.get('Name', 'Unknown'),
                         "CAS": row.get('CAS', ''),
                         "InChiKey": row.get('InChiKey', ''),
                         "corresponding forward match": row.get('Forward_Score', ''),
                         "corresponding reverse match": row.get('Reverse_Score', ''),
-                        "RI match": row.get('RI Verified', '')
-                    })
+                        "RI match": ri_match_num
+                    }
+                    row_dict.update(mz_dict)
+                    rows.append(row_dict)
         
         if not has_matches:
-            rows.append({
+            row_dict = {
                 "sample file": st.session_state.get('file_name', 'Unknown'),
                 "Compound#": comp_id,
-                "Retention time": f"{rt:.3f}",
-                "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
-                "area": f"{area:.1f}",
+                "Retention time": float(f"{rt:.3f}"),
+                "Retention index": float(f"{ri:.1f}") if pd.notna(ri) else "",
+                "area": float(f"{area:.1f}"),
                 "Suggested ID": "unknown",
                 "CAS": "",
                 "InChiKey": "",
                 "corresponding forward match": "",
                 "corresponding reverse match": "",
                 "RI match": ""
-            })
+            }
+            row_dict.update(mz_dict)
+            rows.append(row_dict)
             
         progress_bar.progress((i + 1) / total_peaks)
         
     df_extract = pd.DataFrame(rows)
-    csv = df_extract.to_csv(index=False).encode('utf-8')
+    import io
+    buffer = io.BytesIO()
+    with pd.ExcelWriter(buffer, engine='openpyxl') as writer:
+        df_extract.to_excel(writer, index=False, sheet_name='peaks')
+    excel_data = buffer.getvalue()
     
     st.success("Extraction complete!")
     st.download_button(
         label="⭳",
-        help="Download CSV",
-        data=csv,
-        file_name=f"{st.session_state.get('file_name', 'extract')}_results.csv",
-        mime='text/csv',
+        help="Download Excel",
+        data=excel_data,
+        file_name=f"{st.session_state.get('file_name', 'extract')}_results.xlsx",
+        mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
         use_container_width=True
     )
 
 @st.dialog("Batch Analysis Progress", width="large")
 def run_batch_analysis(alkane_std_path, cdf_paths):
     import gc
-    out_csv_path = "batch_results.csv"
+    out_excel_path = "batch_results.xlsx"
     if st.session_state.get('file_name'):
-        out_csv_path = f"{st.session_state.get('file_name', 'batch')}_batch_results.csv"
+        out_excel_path = f"{st.session_state.get('file_name', 'batch')}_batch_results.xlsx"
         
     # Remove previous batch result if exists
-    if os.path.exists(out_csv_path):
-        os.remove(out_csv_path)
+    if os.path.exists(out_excel_path):
+        os.remove(out_excel_path)
         
     matcher = st.session_state.get('library_matcher')
     if not matcher:
@@ -1025,8 +1049,18 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
                     comp_spectrum = peak['Spectrum']
                     mask_s = l.mz_axis >= 39.0
                     comp_mz = l.mz_axis[mask_s]
-                    comp_int = comp_spectrum[mask_s]
+                    comp_int = comp_spectrum[mask_s].copy()
                     
+                    # Scale to base peak = 100% (standard MS format)
+                    if len(comp_int) > 0 and np.max(comp_int) > 0:
+                        comp_int = (comp_int / np.max(comp_int)) * 100.0
+                    
+                    mz_dict = {str(mz_val): 0.0 for mz_val in range(30, 401)}
+                    for p_mz, p_int in zip(comp_mz, comp_int):
+                        mz_round = int(round(p_mz))
+                        if 30 <= mz_round <= 400:
+                            mz_dict[str(mz_round)] += float(p_int)
+                            
                     has_matches = False
                     if len(comp_mz) > 0 and np.max(comp_int) > 0:
                         results_df = matcher.match_component(
@@ -1041,37 +1075,50 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
                         if not results_df.empty:
                             has_matches = True
                             for _, row in results_df.iterrows():
-                                rows.append({
+                                ri_match_str = row.get('RI Verified', '')
+                                try:
+                                    ri_match_num = float(ri_match_str)
+                                except (ValueError, TypeError):
+                                    ri_match_num = ri_match_str
+                                    
+                                row_dict = {
                                     "sample file": file_name,
                                     "Compound#": comp_id,
-                                    "Retention time": f"{rt_val:.3f}",
-                                    "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
-                                    "area": f"{area:.1f}",
+                                    "Retention time": float(f"{rt_val:.3f}"),
+                                    "Retention index": float(f"{ri:.1f}") if pd.notna(ri) else "",
+                                    "area": float(f"{area:.1f}"),
                                     "Suggested ID": row.get('Name', 'Unknown'),
                                     "CAS": row.get('CAS', ''),
                                     "InChiKey": row.get('InChiKey', ''),
                                     "corresponding forward match": row.get('Forward_Score', ''),
                                     "corresponding reverse match": row.get('Reverse_Score', ''),
-                                    "RI match": row.get('RI Verified', '')
-                                })
+                                    "RI match": ri_match_num
+                                }
+                                row_dict.update(mz_dict)
+                                rows.append(row_dict)
                     if not has_matches:
-                        rows.append({
+                        row_dict = {
                             "sample file": file_name,
                             "Compound#": comp_id,
-                            "Retention time": f"{rt_val:.3f}",
-                            "Retention index": f"{ri:.1f}" if pd.notna(ri) else "",
-                            "area": f"{area:.1f}",
+                            "Retention time": float(f"{rt_val:.3f}"),
+                            "Retention index": float(f"{ri:.1f}") if pd.notna(ri) else "",
+                            "area": float(f"{area:.1f}"),
                             "Suggested ID": "unknown",
                             "CAS": "",
                             "InChiKey": "",
                             "corresponding forward match": "",
                             "corresponding reverse match": "",
                             "RI match": ""
-                        })
+                        }
+                        row_dict.update(mz_dict)
+                        rows.append(row_dict)
                         
                 df_extract = pd.DataFrame(rows)
-                write_header = (i == 0) and not os.path.exists(out_csv_path)
-                df_extract.to_csv(out_csv_path, mode='a', header=write_header, index=False)
+                if os.path.exists(out_excel_path):
+                    with pd.ExcelWriter(out_excel_path, engine='openpyxl', mode='a', if_sheet_exists='overlay') as writer:
+                        df_extract.to_excel(writer, sheet_name='peaks', index=False, header=False, startrow=writer.sheets['peaks'].max_row)
+                else:
+                    df_extract.to_excel(out_excel_path, sheet_name='peaks', index=False)
                 
         except Exception as e:
             st.error(f"Error processing {file_name}: {e}")
@@ -1082,14 +1129,14 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
         progress_bar.progress((i + 1) / total_files)
         
     status_text.text("Batch analysis complete!")
-    if os.path.exists(out_csv_path):
-        with open(out_csv_path, 'rb') as f:
+    if os.path.exists(out_excel_path):
+        with open(out_excel_path, 'rb') as f:
             st.download_button(
                 label="⭳",
-                help="Download Full Batch CSV",
+                help="Download Full Batch Excel",
                 data=f.read(),
-                file_name=out_csv_path,
-                mime='text/csv',
+                file_name=out_excel_path,
+                mime='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
                 use_container_width=True
             )
 
@@ -1259,8 +1306,8 @@ with col_analysis:
                  run_pipeline()
             st.rerun()
     with c_extract:
-        if st.button("⭳", help="Extract CSV", key="extract_csv_btn", use_container_width=True):
-            extract_data_to_csv()
+        if st.button("⭳", help="Extract Excel", key="extract_excel_btn", use_container_width=True):
+            extract_data_to_excel()
     with c_help:
         if st.button("❓", help="Open Manual", key="help_manual_btn", use_container_width=True):
             show_manual_dialog()

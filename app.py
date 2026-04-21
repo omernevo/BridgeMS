@@ -888,8 +888,9 @@ def extract_data_to_excel():
                         ri_match_num = ri_match_str
                         
                     row_dict = {
+                        "global_peak_ID": "",
                         "sample file": st.session_state.get('file_name', 'Unknown'),
-                        "Compound#": comp_id,
+                        "sample_peak_ID": comp_id,
                         "Retention time": float(f"{rt:.3f}"),
                         "Retention index": float(f"{ri:.1f}") if pd.notna(ri) else "",
                         "area": float(f"{area:.1f}"),
@@ -905,8 +906,9 @@ def extract_data_to_excel():
         
         if not has_matches:
             row_dict = {
+                "global_peak_ID": "",
                 "sample file": st.session_state.get('file_name', 'Unknown'),
-                "Compound#": comp_id,
+                "sample_peak_ID": comp_id,
                 "Retention time": float(f"{rt:.3f}"),
                 "Retention index": float(f"{ri:.1f}") if pd.notna(ri) else "",
                 "area": float(f"{area:.1f}"),
@@ -1082,8 +1084,9 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
                                     ri_match_num = ri_match_str
                                     
                                 row_dict = {
+                                    "global_peak_ID": "",
                                     "sample file": file_name,
-                                    "Compound#": comp_id,
+                                    "sample_peak_ID": comp_id,
                                     "Retention time": float(f"{rt_val:.3f}"),
                                     "Retention index": float(f"{ri:.1f}") if pd.notna(ri) else "",
                                     "area": float(f"{area:.1f}"),
@@ -1098,8 +1101,9 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
                                 rows.append(row_dict)
                     if not has_matches:
                         row_dict = {
+                            "global_peak_ID": "",
                             "sample file": file_name,
-                            "Compound#": comp_id,
+                            "sample_peak_ID": comp_id,
                             "Retention time": float(f"{rt_val:.3f}"),
                             "Retention index": float(f"{ri:.1f}") if pd.notna(ri) else "",
                             "area": float(f"{area:.1f}"),
@@ -1128,8 +1132,15 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
         
         progress_bar.progress((i + 1) / total_files)
         
-    status_text.text("Batch analysis complete!")
+    status_text.text("Batch analysis complete, applying global alignment...")
     if os.path.exists(out_excel_path):
+        try:
+            from src.alignment import align_batch_peaks
+            align_batch_peaks(out_excel_path)
+            status_text.text("Global alignment complete!")
+        except Exception as e:
+            st.error(f"Alignment failed: {e}")
+            
         with open(out_excel_path, 'rb') as f:
             st.download_button(
                 label="⭳",

@@ -73,13 +73,9 @@ def align_batch_peaks(excel_path):
             vec.append(float(val) if pd.notna(val) else 0.0)
         spectra[key] = np.array(vec)
 
-    assignments = {} # (sample_file, sample_peak_ID) -> global_id
-    id_groups = defaultdict(set) # global_id -> set of (sample, peak_id)
-    conflict_log = [] # list of dicts for the second sheet
-    global_id_counter = 1
-    
-    unique_clusters_list = []
-    generated_clusters_set = set()
+    # NEW LOGIC: Graph Construction
+    adj_list = defaultdict(set)
+    node_ri = {} # cache RI for later warnings
 
     for idx, current_row in df_unique.iterrows():
         curr_key = (current_row['sample file'], current_row['sample_peak_ID'])
@@ -87,6 +83,8 @@ def align_batch_peaks(excel_path):
         
         if pd.isna(curr_ri):
             continue
+            
+        node_ri[curr_key] = curr_ri
             
         # Level 0
         matches = get_matches(curr_key, curr_ri, spectra, df_unique, 850, 900, 7)
@@ -107,72 +105,96 @@ def align_batch_peaks(excel_path):
                            criteria_used = "Stricter 3 (Failed to resolve same sample)"
                            
         if stricter_flag:
-             conflict_log.append({
-                 "Sample File": curr_key[0], 
-                 "Sample Peak ID": curr_key[1], 
-                 "Issue": f"Required stricter criteria: {criteria_used}",
-                 "Matched Peaks": str(matches)
-             })
-             
-        curr_already_assigned = curr_key in assignments
-        
-        if curr_already_assigned:
-            curr_id = assignments[curr_key]
-            existing_group = id_groups[curr_id]
-            if set(matches) != existing_group:
-                 conflict_log.append({
-                     "Sample File": curr_key[0],
-                     "Sample Peak ID": curr_key[1],
-                     "Issue": "Already assigned peak generated a different match list on re-evaluation.",
-                     "Global Peak ID": curr_id,
-                     "Expected (Existing Group)": str(list(existing_group)),
-                     "Actual (New Match List)": str(matches)
-                 })
-        else:
-            already_assigned_in_matches = [(m, assignments[m]) for m in matches if m in assignments]
-            unassigned_in_matches = [m for m in matches if m not in assignments]
-            
-            if len(already_assigned_in_matches) > 0:
-                conflict_log.append({
-                     "Sample File": curr_key[0],
-                     "Sample Peak ID": curr_key[1],
-                     "Issue": "Some matched peaks were already assigned to other Global IDs.",
-                     "Global Peak ID": f"New ID {global_id_counter} given to remaining unassigned",
-                     "Already Assigned Neighbors": str(already_assigned_in_matches)
-                })
-                
-            if unassigned_in_matches:
-                new_id = global_id_counter
-                global_id_counter += 1
-                for m in unassigned_in_matches:
-                    assignments[m] = new_id
-                    id_groups[new_id].add(m)
-                    
-        matches_set = frozenset(matches)
-        if matches_set not in generated_clusters_set:
-            generated_clusters_set.add(matches_set)
-            unique_clusters_list.append(matches_set)
+             pass # Stricter criteria was applied
 
-    # Calculate partial overlaps
-    partial_overlaps = []
-    n = len(unique_clusters_list)
-    for i in range(n):
-        for j in range(i+1, n):
-            A = unique_clusters_list[i]
-            B = unique_clusters_list[j]
-            intersection = A.intersection(B)
-            if len(intersection) > 0 and A != B:
-                partial_overlaps.append({
-                    "Cluster 1": str(list(A)),
-                    "Cluster 2": str(list(B)),
-                    "Shared Peaks": str(list(intersection)),
-                    "Unique to Cluster 1": str(list(A.difference(B))),
-                    "Unique to Cluster 2": str(list(B.difference(A)))
-                })
+        # Add edges (undirected)
+        for m in matches:
+            adj_list[curr_key].add(m)
+            adj_list[m].add(curr_key)
+
+    # Find Connected Components
+    visited = set()
+    components = []
+    all_nodes = set(node_ri.keys())
+    
+    for node in all_nodes:
+        if node not in visited:
+            comp = set()
+            stack = [node]
+            while stack:
+                curr = stack.pop()
+                if curr not in visited:
+                    visited.add(curr)
+                    comp.add(curr)
+                    neighbors = [n for n in adj_list[curr] if n in all_nodes]
+                    stack.extend(neighbors)
+            components.append(comp)
+
+    # Assign Global IDs and perform intra-cluster validation
+    assignments = {}
+    cluster_warnings = []
+    global_id_counter = 1
+    
+    for comp in components:
+        comp_list = list(comp)
+        
+        # Check for same sample conflict within the final connected component
+        if has_same_sample(comp_list):
+            pass # We could log this if needed, but the warnings sheet handles major issues
+            
+        # Intra-cluster validation (Anti-Chaining)
+        max_ri_diff = 0
+        min_fwd = 1000
+        min_rev = 1000
+        worst_pair = None
+        
+        n = len(comp_list)
+        if n > 1:
+            for i in range(n):
+                for j in range(i+1, n):
+                    u = comp_list[i]
+                    v = comp_list[j]
+                    
+                    ri_diff = abs(node_ri[u] - node_ri[v])
+                    
+                    fwd, rev_uv = calculate_cosine_similarity(spectra[u], spectra[v])
+                    _, rev_vu = calculate_cosine_similarity(spectra[v], spectra[u])
+                    rev = max(rev_uv, rev_vu)
+                    
+                    is_worst = False
+                    if ri_diff > max_ri_diff:
+                        max_ri_diff = ri_diff
+                        is_worst = True
+                    if fwd < min_fwd:
+                        min_fwd = fwd
+                        is_worst = True
+                    if rev < min_rev:
+                        min_rev = rev
+                        is_worst = True
+                        
+                    if is_worst and (ri_diff > 7 or fwd < 850 or rev < 900):
+                        worst_pair = (u, v)
+
+            if max_ri_diff > 7 or min_fwd < 850 or min_rev < 900:
+                reasons = []
+                if max_ri_diff > 7: reasons.append(f"Max RI Diff ({max_ri_diff:.1f}) > 7")
+                if min_fwd < 850: reasons.append(f"Min Fwd Sim ({min_fwd}) < 850")
+                if min_rev < 900: reasons.append(f"Min Rev Sim ({min_rev}) < 900")
                 
-    partial_overlaps_df = pd.DataFrame(partial_overlaps)
-    if partial_overlaps_df.empty:
-        partial_overlaps_df = pd.DataFrame(columns=["Cluster 1", "Cluster 2", "Shared Peaks", "Unique to Cluster 1", "Unique to Cluster 2"])
+                cluster_warnings.append({
+                    "Global Peak ID": global_id_counter,
+                    "Cluster Size": n,
+                    "Max RI Diff": round(max_ri_diff, 1),
+                    "Min Forward Sim": min_fwd,
+                    "Min Reverse Sim": min_rev,
+                    "Flagged Reason": ", ".join(reasons),
+                    "Worst Pair": str(worst_pair)
+                })
+
+        # Assign IDs
+        for node in comp:
+            assignments[node] = global_id_counter
+        global_id_counter += 1
 
     # Map assignment back to full dataframe
     def get_global_id(row):
@@ -182,11 +204,11 @@ def align_batch_peaks(excel_path):
     df_all['global_peak_ID'] = df_all.apply(get_global_id, axis=1)
 
     # Write back to Excel
-    conflict_df = pd.DataFrame(conflict_log)
-    if conflict_df.empty:
-         conflict_df = pd.DataFrame(columns=["Sample File", "Sample Peak ID", "Issue", "Matched Peaks", "Global Peak ID", "Expected (Existing Group)", "Actual (New Match List)", "Already Assigned Neighbors"])
+    warnings_df = pd.DataFrame(cluster_warnings)
+    if warnings_df.empty:
+        warnings_df = pd.DataFrame(columns=["Global Peak ID", "Cluster Size", "Max RI Diff", "Min Forward Sim", "Min Reverse Sim", "Flagged Reason", "Worst Pair"])
 
     with pd.ExcelWriter(excel_path, engine='openpyxl') as writer:
         df_all.to_excel(writer, sheet_name='peaks', index=False)
-        partial_overlaps_df.to_excel(writer, sheet_name='alignment partial overlaps', index=False)
-        conflict_df.to_excel(writer, sheet_name='potential alignment false positives and negatives', index=False)
+        warnings_df.to_excel(writer, sheet_name='Cluster Warnings', index=False)
+

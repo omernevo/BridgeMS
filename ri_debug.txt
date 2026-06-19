@@ -4007,3 +4007,7 @@ Match Component Called: comp_ri=2357.7280112089575 (type=<class 'numpy.float64'>
 Match Component Called: comp_ri=None (type=<class 'NoneType'>), penalty=standard, col=DB5-like, rows=2
 Match Component Called: comp_ri=None (type=<class 'NoneType'>), penalty=standard, col=DB5-like, rows=3
 Match Component Called: comp_ri=None (type=<class 'NoneType'>), penalty=standard, col=DB5-like, rows=2
+Match Component Called: comp_ri=None (type=<class 'NoneType'>), penalty=standard, col=DB5-like, rows=137
+Match Component Called: comp_ri=None (type=<class 'NoneType'>), penalty=standard, col=DB5-like, rows=137
+Match Component Called: comp_ri=1437.5964598667958 (type=<class 'numpy.float64'>), penalty=standard, col=DB5-like, rows=8
+Match Component Called: comp_ri=1437.5964598667958 (type=<class 'numpy.float64'>), penalty=standard, col=DB5-like, rows=8

@@ -4,7 +4,7 @@ import numpy as np
 import plotly.graph_objects as go
 import tempfile
 import os
-from gcms_loader import GCMSLoader
+from gcms_loader import get_loader
 
 # --- HARDCODED THEME: Nordic Night ---
 theme = {
@@ -41,7 +41,7 @@ if 'loader' not in st.session_state:
     demo_file = "linda_nt080-b_5.CDF"
     if os.path.exists(demo_file):
         try:
-            loader = GCMSLoader(demo_file)
+            loader = get_loader(demo_file)
             loader.load()
             st.session_state['loader'] = loader
             st.session_state['file_name'] = demo_file

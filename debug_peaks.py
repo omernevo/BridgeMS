@@ -1,10 +1,10 @@
 import numpy as np
 import pandas as pd
-from gcms_loader import GCMSLoader
+from gcms_loader import get_loader
 from deconvolution import Deconvoluter
 
 cdf_file = "linda_nt080-b_5.CDF"
-loader = GCMSLoader(cdf_file)
+loader = get_loader(cdf_file)
 loader.load()
 loader.compress(target_scans=15000)
 loader.apply_spectral_cleaning(1.0)

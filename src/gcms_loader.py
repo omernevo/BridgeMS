@@ -5,7 +5,7 @@ import os
 from scipy.signal import savgol_filter
 from scipy.ndimage import minimum_filter1d
 
-class GCMSLoader:
+class CDFLoader:
     def __init__(self, file_path):
         self.file_path = file_path
         self.dataset = None
@@ -465,12 +465,183 @@ class GCMSLoader:
         if self.dataset:
             self.dataset.close()
 
+class XMLLoader(CDFLoader):
+    def __init__(self, file_path):
+        super().__init__(file_path)
+        self.reader = None
+        self.scans_meta = [] # (scan_id)
+
+    def load(self):
+        """Loads the XML file and extracts basic metadata."""
+        if not os.path.exists(self.file_path):
+            raise FileNotFoundError(f"File not found: {self.file_path}")
+        
+        ext = self.file_path.lower()
+        try:
+            if ext.endswith('.mzxml') or ext.endswith('.xml'):
+                from pyteomics import mzxml
+                self.reader = mzxml.read(self.file_path)
+            elif ext.endswith('.mzml'):
+                from pyteomics import mzml
+                self.reader = mzml.read(self.file_path)
+            else:
+                raise ValueError(f"Unsupported XML format: {ext}")
+
+            rts = []
+            tics = []
+            self.scans_meta = []
+            
+            for scan in self.reader:
+                rt_sec = 0.0
+                if ext.endswith('.mzxml') or ext.endswith('.xml'):
+                    rt = scan.get('retentionTime', 0)
+                    rt_sec = float(rt) * 60.0
+                    tic = scan.get('totIonCurrent', 0)
+                elif ext.endswith('.mzml'):
+                    scan_list = scan.get('scanList', {}).get('scan', [{}])[0]
+                    rt = scan_list.get('scan start time', 0)
+                    
+                    if hasattr(rt, 'unit_info') and 'minute' in str(rt.unit_info):
+                        rt_sec = float(rt) * 60.0
+                    else:
+                        rt_sec = float(rt) # Assume seconds if not minutes
+                    
+                    tic = scan.get('total ion current', 0)
+                
+                rts.append(rt_sec)
+                tics.append(tic)
+                self.scans_meta.append(scan['id'])
+                
+            self.retention_times = np.array(rts, dtype=np.float32)
+            self.tic = np.array(tics, dtype=np.float32)
+            self.n_scans = len(self.retention_times)
+            self.original_n_scans = self.n_scans
+            self.original_retention_times = self.retention_times
+            self.original_tic = self.tic
+            
+            self.reader.reset()
+            
+            print(f"Loaded {self.file_path} successfully. Scans: {self.n_scans}")
+        except Exception as e:
+            print(f"Error loading file: {e}")
+            raise e
+
+    def compress(self, target_scans, min_rt=None, max_rt=None):
+        if self.original_n_scans == 0:
+            return
+
+        start_scan = 0
+        end_scan = self.original_n_scans
+        
+        if min_rt is not None:
+             idx = np.searchsorted(self.original_retention_times, min_rt, side='left')
+             start_scan = max(start_scan, idx)
+             
+        if max_rt is not None:
+             idx = np.searchsorted(self.original_retention_times, max_rt, side='right')
+             end_scan = min(end_scan, idx)
+             
+        if start_scan >= end_scan:
+             self.n_scans = 0
+             self.retention_times = np.array([])
+             self.tic = np.array([])
+             self.is_compressed = True
+             self.compressed_matrix = None
+             return
+
+        effective_n_scans = end_scan - start_scan
+        print(f"Processing range: Scans {start_scan}-{end_scan} ({effective_n_scans} scans)")
+
+        if target_scans >= effective_n_scans:
+            bin_size = 1
+        else:
+            bin_size = int(np.ceil(effective_n_scans / target_scans))
+            
+        if bin_size < 1: bin_size = 1
+
+        n_bins = int(np.ceil(effective_n_scans / bin_size))
+        
+        global_min, global_max = 0, 1000 
+        self.mz_axis = np.arange(global_min, global_max + 1)
+        n_mz = len(self.mz_axis)
+        
+        new_matrix = np.zeros((n_bins, n_mz), dtype=np.float32)
+        new_rt = np.zeros(n_bins, dtype=np.float32)
+        new_tic = np.zeros(n_bins, dtype=np.float32)
+
+        for b_idx in range(n_bins):
+            rel_start = b_idx * bin_size
+            rel_end = min((b_idx + 1) * bin_size, effective_n_scans)
+            
+            abs_start = start_scan + rel_start
+            abs_end = start_scan + rel_end
+            
+            rts = self.original_retention_times[abs_start:abs_end]
+            new_rt[b_idx] = np.mean(rts) if len(rts) > 0 else 0
+            
+            for scan_idx in range(abs_start, abs_end):
+                scan_id = self.scans_meta[scan_idx]
+                scan = self.reader.get_by_id(scan_id)
+                mzs = scan.get('m/z array', np.array([]))
+                ints = scan.get('intensity array', np.array([]))
+                
+                if len(mzs) > 0:
+                    mask = (mzs >= global_min) & (mzs <= global_max)
+                    mzs = mzs[mask]
+                    ints = ints[mask]
+                    
+                    mz_indices = np.round(mzs).astype(int) - global_min
+                    
+                    if len(mz_indices) > 0:
+                        sums = np.bincount(mz_indices, weights=ints, minlength=n_mz)
+                        new_matrix[b_idx, :] += sums[:n_mz]
+                        
+            new_tic[b_idx] = np.sum(new_matrix[b_idx, :])
+            
+        self.retention_times = new_rt
+        self.tic = new_tic
+        self.compressed_matrix = new_matrix
+        self.n_scans = n_bins
+        self.is_compressed = True
+        print(f"Compressed to {self.n_scans} bins.")
+
+    def get_spectrum(self, scan_index):
+        if scan_index < 0 or scan_index >= self.n_scans:
+            return np.array([]), np.array([])
+            
+        if self.is_compressed:
+             if self.compressed_matrix is None:
+                 return np.array([]), np.array([])
+             intensities = self.compressed_matrix[scan_index, :]
+             mask = intensities > 0
+             return self.mz_axis[mask], intensities[mask]
+        
+        scan_id = self.scans_meta[scan_index]
+        scan = self.reader.get_by_id(scan_id)
+        mzs = scan.get('m/z array', np.array([]))
+        ints = scan.get('intensity array', np.array([]))
+        return mzs, ints
+
+    def close(self):
+        if self.reader:
+            try:
+                self.reader.close()
+            except:
+                pass
+
+def get_loader(file_path):
+    ext = file_path.lower()
+    if ext.endswith('.mzxml') or ext.endswith('.mzml') or ext.endswith('.xml'):
+        return XMLLoader(file_path)
+    else:
+        return CDFLoader(file_path)
+
 if __name__ == "__main__":
     # Test with the provided file
     cdf_file = "linda_nt080-b_5.CDF"
     
     if os.path.exists(cdf_file):
-        loader = GCMSLoader(cdf_file)
+        loader = get_loader(cdf_file)
         loader.load()
         
         rt, tic = loader.get_tic()

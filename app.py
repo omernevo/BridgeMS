@@ -8,7 +8,7 @@ import plotly.graph_objects as go
 import tempfile
 import os
 import uuid 
-from src.gcms_loader import GCMSLoader
+from src.gcms_loader import get_loader
 from src.ri_analyzer import AlkaneStandardAnalyzer, calculate_retention_index
 from src.deconvolution import Deconvoluter
 from src.msp_parser import parse_msp
@@ -807,17 +807,20 @@ def view_library_dialog(library_choice, theme):
     else:
         st.info("Loading custom library is not yet implemented.")
 
-def load_cdf_file(uploaded_file):
-    """Helper to save and load a CDF file."""
+def load_ms_file(uploaded_file):
+    """Helper to save and load a MS file."""
     if uploaded_file is None:
         return None
     
-    with tempfile.NamedTemporaryFile(delete=False, suffix=".cdf") as tmp_file:
+    ext = os.path.splitext(uploaded_file.name)[1]
+    if not ext: ext = ".cdf"
+    
+    with tempfile.NamedTemporaryFile(delete=False, suffix=ext) as tmp_file:
         tmp_file.write(uploaded_file.getvalue())
         tmp_file_path = tmp_file.name
     
     try:
-        loader = GCMSLoader(tmp_file_path)
+        loader = get_loader(tmp_file_path)
         loader.load()
         return loader
     except Exception as e:
@@ -964,7 +967,7 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
     # 1. Load Alkane Standard
     status_text.text("Processing Alkane Standard...")
     try:
-        std_loader = GCMSLoader(alkane_std_path)
+        std_loader = get_loader(alkane_std_path)
         std_loader.load()
         analyzer = AlkaneStandardAnalyzer("MassSpecLibs/alkanes.MSP")
         st.session_state['ri_markers'] = analyzer.identify_alkanes(std_loader)
@@ -983,7 +986,7 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
         status_text.text(f"Processing File {i+1}/{total_files}: {file_name}")
         
         try:
-            l = GCMSLoader(file_path)
+            l = get_loader(file_path)
             l.load()
             
             rt, tic = l.get_tic()
@@ -1155,9 +1158,9 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
 # Sidebar for file upload
 with st.sidebar:
     st.markdown("### Upload Data")
-    uploaded_file = st.file_uploader("Primary File (CDF)", type=["cdf", "CDF"], key="primary_uploader")
-    uploaded_file_compare = st.file_uploader("Compare File (Optional)", type=["cdf", "CDF"], key="compare_uploader")
-    uploaded_std = st.file_uploader("Standard Sample (Alkane)", type=["cdf", "CDF"], key="std_uploader")
+    uploaded_file = st.file_uploader("Primary File (CDF)", type=["cdf", "mzxml", "mzml", "xml", "CDF", "MZXML", "MZML", "XML"], key="primary_uploader")
+    uploaded_file_compare = st.file_uploader("Compare File (Optional)", type=["cdf", "mzxml", "mzml", "xml", "CDF", "MZXML", "MZML", "XML"], key="compare_uploader")
+    uploaded_std = st.file_uploader("Standard Sample (Alkane)", type=["cdf", "mzxml", "mzml", "xml", "CDF", "MZXML", "MZML", "XML"], key="std_uploader")
 
     # AUTO-LOAD TEST DATA
     if 'auto_loaded' not in st.session_state:
@@ -1186,7 +1189,7 @@ with st.sidebar:
     if uploaded_std is not None:
         std_sig = f"{uploaded_std.name}_{getattr(uploaded_std, 'size', 0)}"
         if st.session_state.get('std_file_sig') != std_sig:
-            std_loader = load_cdf_file(uploaded_std)
+            std_loader = load_ms_file(uploaded_std)
             if std_loader:
                 st.session_state['std_loader'] = std_loader
                 st.session_state['std_filename'] = uploaded_std.name
@@ -1221,7 +1224,7 @@ with st.sidebar:
     if uploaded_file is not None:
         file_sig = f"{uploaded_file.name}_{getattr(uploaded_file, 'size', 0)}"
         if st.session_state.get('primary_file_sig') != file_sig:
-            loader = load_cdf_file(uploaded_file)
+            loader = load_ms_file(uploaded_file)
             if loader:
                 st.session_state['loader'] = loader
                 st.session_state['file_name'] = uploaded_file.name
@@ -1271,7 +1274,7 @@ with st.sidebar:
     if uploaded_file_compare is not None:
         comp_sig = f"{uploaded_file_compare.name}_{getattr(uploaded_file_compare, 'size', 0)}"
         if st.session_state.get('compare_file_sig') != comp_sig:
-            loader_compare = load_cdf_file(uploaded_file_compare)
+            loader_compare = load_ms_file(uploaded_file_compare)
             if loader_compare:
                 st.session_state['loader_compare'] = loader_compare
                 st.session_state['file_name_compare'] = uploaded_file_compare.name
@@ -1500,7 +1503,7 @@ from tkinter import filedialog
 root = tk.Tk()
 root.withdraw()
 root.attributes('-topmost', True)
-p = filedialog.askopenfilename(title="Select Alkane Standard (CDF)", filetypes=[("CDF files", "*.cdf"), ("CDF files", "*.CDF")])
+p = filedialog.askopenfilename(title="Select Alkane Standard (CDF)", filetypes=[("MS files", "*.cdf;*.mzxml;*.mzml;*.xml;*.CDF;*.MZXML;*.MZML;*.XML")])
 print(p)
 """
             try:
@@ -1522,7 +1525,7 @@ from tkinter import filedialog
 root = tk.Tk()
 root.withdraw()
 root.attributes('-topmost', True)
-p = filedialog.askopenfilenames(title="Select CDF Samples", filetypes=[("CDF files", "*.cdf"), ("CDF files", "*.CDF")])
+p = filedialog.askopenfilenames(title="Select CDF Samples", filetypes=[("MS files", "*.cdf;*.mzxml;*.mzml;*.xml;*.CDF;*.MZXML;*.MZML;*.XML")])
 print("|".join(p))
 """
                 try:

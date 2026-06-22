@@ -30,19 +30,32 @@ def calculate_cosine_similarity(vec_a, vec_b):
         
     return forward_score, reverse_score
 
-def get_matches(curr_key, curr_ri, spectra, df_unique, fwd_th, rev_th, ri_diff_th):
+def get_matches(curr_key, curr_val, spectra, df_unique, fwd_th, rev_th, diff_th, use_rt=False):
     curr_vec = spectra[curr_key]
     matches = []
     
+    col_name = 'Retention time' if use_rt else 'Retention index'
+    
+    try:
+        curr_val_f = float(curr_val)
+    except (ValueError, TypeError):
+        return []
+    if pd.isna(curr_val_f):
+        return []
+        
     for _, row in df_unique.iterrows():
         cand_key = (row['sample file'], row['sample_peak_ID'])
-        cand_ri = row['Retention index']
+        cand_val = row[col_name]
         
-        # Check RI diff
-        if pd.isna(cand_ri) or pd.isna(curr_ri):
-            continue # If either lacks RI, we can't align via RI limits
+        try:
+            cand_val_f = float(cand_val)
+        except (ValueError, TypeError):
+            continue
             
-        if abs(cand_ri - curr_ri) <= ri_diff_th:
+        if pd.isna(cand_val_f):
+            continue
+            
+        if abs(cand_val_f - curr_val_f) <= diff_th:
             cand_vec = spectra[cand_key]
             fwd, rev = calculate_cosine_similarity(curr_vec, cand_vec)
             if fwd >= fwd_th and rev >= rev_th:
@@ -60,6 +73,34 @@ def align_batch_peaks(excel_path):
     # Pre-process unique peaks (since the same compound could match multiple IDs and spawn multiple rows)
     df_unique = df_all.drop_duplicates(subset=['sample file', 'sample_peak_ID']).copy()
     
+    # Determine whether to align using Retention index or Retention time
+    # If there's no Retention index column, or all of them are NaN / empty, use Retention time
+    use_rt = False
+    if 'Retention index' not in df_unique.columns:
+        use_rt = True
+    else:
+        # Check if all values are NaN or empty
+        ri_values = pd.to_numeric(df_unique['Retention index'], errors='coerce')
+        if ri_values.isna().all():
+            use_rt = True
+
+    if use_rt:
+        # Tolerances in minutes (RT)
+        tol_std = 0.15
+        tol_s1 = 0.10
+        tol_s2 = 0.08
+        tol_s3 = 0.06
+        max_diff_warn_threshold = 0.15
+        val_col = 'Retention time'
+    else:
+        # Tolerances in Kovats index units
+        tol_std = 7
+        tol_s1 = 5
+        tol_s2 = 4
+        tol_s3 = 3
+        max_diff_warn_threshold = 7
+        val_col = 'Retention index'
+    
     # Extract spectra vectors (m/z from 30 to 400)
     mz_cols = [str(i) for i in range(30, 401)]
     
@@ -73,40 +114,36 @@ def align_batch_peaks(excel_path):
             vec.append(float(val) if pd.notna(val) else 0.0)
         spectra[key] = np.array(vec)
 
-    # NEW LOGIC: Graph Construction
+    # Graph Construction
     adj_list = defaultdict(set)
-    node_ri = {} # cache RI for later warnings
+    node_ri = {} # cache alignment values (RI or RT) for later warnings
 
     for idx, current_row in df_unique.iterrows():
         curr_key = (current_row['sample file'], current_row['sample_peak_ID'])
-        curr_ri = current_row['Retention index']
+        curr_val = current_row[val_col]
         
-        if pd.isna(curr_ri):
+        try:
+            curr_val_f = float(curr_val)
+        except (ValueError, TypeError):
             continue
             
-        node_ri[curr_key] = curr_ri
+        if pd.isna(curr_val_f):
+            continue
+            
+        node_ri[curr_key] = curr_val_f
             
         # Level 0
-        matches = get_matches(curr_key, curr_ri, spectra, df_unique, 850, 900, 7)
-        criteria_used = "Standard (850/900, RI diff <= 7)"
+        matches = get_matches(curr_key, curr_val_f, spectra, df_unique, 850, 900, tol_std, use_rt=use_rt)
         stricter_flag = False
         
         if len(matches) > 1 and has_same_sample(matches):
             stricter_flag = True
-            matches = get_matches(curr_key, curr_ri, spectra, df_unique, 870, 920, 5)
-            criteria_used = "Stricter 1 (870/920, RI diff <= 5)"
+            matches = get_matches(curr_key, curr_val_f, spectra, df_unique, 870, 920, tol_s1, use_rt=use_rt)
             if len(matches) > 1 and has_same_sample(matches):
-                 matches = get_matches(curr_key, curr_ri, spectra, df_unique, 890, 930, 4)
-                 criteria_used = "Stricter 2 (890/930, RI diff <= 4)"
+                 matches = get_matches(curr_key, curr_val_f, spectra, df_unique, 890, 930, tol_s2, use_rt=use_rt)
                  if len(matches) > 1 and has_same_sample(matches):
-                      matches = get_matches(curr_key, curr_ri, spectra, df_unique, 900, 950, 3)
-                      criteria_used = "Stricter 3 (900/950, RI diff <= 3)"
-                      if len(matches) > 1 and has_same_sample(matches):
-                           criteria_used = "Stricter 3 (Failed to resolve same sample)"
+                      matches = get_matches(curr_key, curr_val_f, spectra, df_unique, 900, 950, tol_s3, use_rt=use_rt)
                            
-        if stricter_flag:
-             pass # Stricter criteria was applied
-
         # Add edges (undirected)
         for m in matches:
             adj_list[curr_key].add(m)
@@ -172,19 +209,22 @@ def align_batch_peaks(excel_path):
                         min_rev = rev
                         is_worst = True
                         
-                    if is_worst and (ri_diff > 7 or fwd < 850 or rev < 900):
+                    if is_worst and (ri_diff > max_diff_warn_threshold or fwd < 850 or rev < 900):
                         worst_pair = (u, v)
 
-            if max_ri_diff > 7 or min_fwd < 850 or min_rev < 900:
+            if max_ri_diff > max_diff_warn_threshold or min_fwd < 850 or min_rev < 900:
                 reasons = []
-                if max_ri_diff > 7: reasons.append(f"Max RI Diff ({max_ri_diff:.1f}) > 7")
+                val_type = "RT" if use_rt else "RI"
+                if max_ri_diff > max_diff_warn_threshold: 
+                    diff_val_str = f"{max_ri_diff:.3f}" if use_rt else f"{max_ri_diff:.1f}"
+                    reasons.append(f"Max {val_type} Diff ({diff_val_str}) > {max_diff_warn_threshold}")
                 if min_fwd < 850: reasons.append(f"Min Fwd Sim ({min_fwd}) < 850")
                 if min_rev < 900: reasons.append(f"Min Rev Sim ({min_rev}) < 900")
                 
                 cluster_warnings.append({
                     "Global Peak ID": global_id_counter,
                     "Cluster Size": n,
-                    "Max RI Diff": round(max_ri_diff, 1),
+                    "Max RI Diff": round(max_ri_diff, 3) if use_rt else round(max_ri_diff, 1),
                     "Min Forward Sim": min_fwd,
                     "Min Reverse Sim": min_rev,
                     "Flagged Reason": ", ".join(reasons),
@@ -205,8 +245,11 @@ def align_batch_peaks(excel_path):
 
     # Write back to Excel
     warnings_df = pd.DataFrame(cluster_warnings)
+    col_max_diff = "Max RT Diff" if use_rt else "Max RI Diff"
     if warnings_df.empty:
-        warnings_df = pd.DataFrame(columns=["Global Peak ID", "Cluster Size", "Max RI Diff", "Min Forward Sim", "Min Reverse Sim", "Flagged Reason", "Worst Pair"])
+        warnings_df = pd.DataFrame(columns=["Global Peak ID", "Cluster Size", col_max_diff, "Min Forward Sim", "Min Reverse Sim", "Flagged Reason", "Worst Pair"])
+    else:
+        warnings_df = warnings_df.rename(columns={"Max RI Diff": col_max_diff})
 
     with pd.ExcelWriter(excel_path, engine='openpyxl') as writer:
         df_all.to_excel(writer, sheet_name='peaks', index=False)

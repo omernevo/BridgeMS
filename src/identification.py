@@ -224,7 +224,7 @@ class LibraryMatcher:
         with open("ri_debug.txt", "a") as f:
             f.write(f"Match Component Called: comp_ri={comp_ri} (type={type(comp_ri)}), penalty={ri_penalty}, col={id_column}, rows={len(results)}\n")
         
-        if comp_ri is not None and id_column in results.columns:
+        if comp_ri is not None and pd.notna(comp_ri) and id_column in results.columns:
             penalty_active = ri_penalty and str(ri_penalty).lower() != "none"
             adjusted_tolerance = 0.0
             

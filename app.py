@@ -965,20 +965,23 @@ def run_batch_analysis(alkane_std_path, cdf_paths):
     status_text = st.empty()
     
     # 1. Load Alkane Standard
-    status_text.text("Processing Alkane Standard...")
-    try:
-        std_loader = get_loader(alkane_std_path)
-        std_loader.load()
-        analyzer = AlkaneStandardAnalyzer("MassSpecLibs/alkanes.MSP")
-        st.session_state['ri_markers'] = analyzer.identify_alkanes(std_loader)
-        del std_loader
-        gc.collect()
-    except Exception as e:
-        st.error(f"Error processing Alkane Standard: {e}")
-        return
-        
-    if not st.session_state.get('ri_markers'):
-        st.warning("Alkane Standard processed but no markers identified. Continuing without RI.")
+    if alkane_std_path:
+        status_text.text("Processing Alkane Standard...")
+        try:
+            std_loader = get_loader(alkane_std_path)
+            std_loader.load()
+            analyzer = AlkaneStandardAnalyzer("MassSpecLibs/alkanes.MSP")
+            st.session_state['ri_markers'] = analyzer.identify_alkanes(std_loader)
+            del std_loader
+            gc.collect()
+        except Exception as e:
+            st.error(f"Error processing Alkane Standard: {e}")
+            return
+            
+        if not st.session_state.get('ri_markers'):
+            st.warning("Alkane Standard processed but no markers identified. Continuing without RI.")
+    else:
+        st.session_state['ri_markers'] = {}
         
     total_files = len(cdf_paths)
     for i, file_path in enumerate(cdf_paths):
@@ -1495,8 +1498,8 @@ with col_analysis:
             )
 
     with st.expander("Batch analysis"):
-        # Step 1: Load Alkane Standard
-        if st.button("1. Load Alkane Standard", help="1. Load Alkane Standard", key="btn_load_alkane", use_container_width=True):
+        # Step 1: Load Alkane Standard (Optional)
+        if st.button("1. Load Alkane Standard (Optional)", help="1. Load Alkane Standard (Optional)", key="btn_load_alkane", use_container_width=True):
             import subprocess, sys
             script = """import tkinter as tk
 from tkinter import filedialog
@@ -1517,10 +1520,10 @@ print(p)
         if st.session_state.get('batch_std_path'):
             st.success(f"Standard loaded: {os.path.basename(st.session_state['batch_std_path'])}")
             
-            # Step 2: Load CDF Samples (only available if Alkane is loaded)
-            if st.button("2. Load CDF Samples", help="2. Load CDF Samples", key="btn_load_samples", use_container_width=True):
-                import subprocess, sys
-                script = """import tkinter as tk
+        # Step 2: Load CDF Samples (always available)
+        if st.button("2. Load CDF Samples", help="2. Load CDF Samples", key="btn_load_samples", use_container_width=True):
+            import subprocess, sys
+            script = """import tkinter as tk
 from tkinter import filedialog
 root = tk.Tk()
 root.withdraw()
@@ -1528,23 +1531,22 @@ root.attributes('-topmost', True)
 p = filedialog.askopenfilenames(title="Select CDF Samples", filetypes=[("MS files", "*.cdf;*.mzxml;*.mzml;*.xml;*.CDF;*.MZXML;*.MZML;*.XML")])
 print("|".join(p))
 """
-                try:
-                    cdf_paths_str = subprocess.check_output([sys.executable, "-c", script], text=True).strip()
-                    if cdf_paths_str:
-                        paths = [p for p in cdf_paths_str.split("|") if p.strip()]
-                        if paths:
-                            st.session_state['batch_cdf_paths'] = paths
-                            st.rerun()
-                except Exception as e:
-                    st.error(f"Dialog error: {e}")
+            try:
+                cdf_paths_str = subprocess.check_output([sys.executable, "-c", script], text=True).strip()
+                if cdf_paths_str:
+                    paths = [p for p in cdf_paths_str.split("|") if p.strip()]
+                    if paths:
+                        st.session_state['batch_cdf_paths'] = paths
+                        st.rerun()
+            except Exception as e:
+                st.error(f"Dialog error: {e}")
                 
         if st.session_state.get('batch_cdf_paths'):
             st.success(f"Samples loaded: {len(st.session_state['batch_cdf_paths'])}")
             
-            # Step 3: Run Batch (only available if both are loaded)
-            if st.session_state.get('batch_std_path'):
-                if st.button("3. Run Batch Analysis", help="3. Run Batch Analysis", key="btn_run_batch", use_container_width=True, type="primary"):
-                    run_batch_analysis(st.session_state['batch_std_path'], st.session_state['batch_cdf_paths'])
+            # Step 3: Run Batch (available as long as samples are loaded)
+            if st.button("3. Run Batch Analysis", help="3. Run Batch Analysis", key="btn_run_batch", use_container_width=True, type="primary"):
+                run_batch_analysis(st.session_state.get('batch_std_path'), st.session_state['batch_cdf_paths'])
 
 
 with col_main:
